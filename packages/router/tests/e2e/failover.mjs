@@ -178,12 +178,18 @@ const SCENARIOS = [
       },
       [B]: { models: ["deepseek-flash"], fail: () => null },
     },
-    steps: [{ prompt: "say ok" }],
+    // The second step proves the lesson sticks: once the guard has been
+    // discovered, the next turn never sends to the model again — one failed
+    // request and one host retry notice in total, not one per turn.
+    steps: [{ prompt: "say ok" }, { prompt: "continue", sameSession: true }],
     check(ctx) {
       const a = ctx.mocks[A].requests.filter((r) => r.path.includes("chat/completions"))
       const b = ctx.mocks[B].requests.filter((r) => r.path.includes("chat/completions"))
-      if (a.length !== 1) return [`the rejected prompt was resent unchanged ${a.length} times, expected exactly 1`]
-      if (b.length < 1) return ["no eligible fallback received a request"]
+      if (a.length !== 1) return [`the rejected prompt was resent ${a.length} times, expected exactly 1 across both turns`]
+      if (b.length < 2) return ["the fallback did not serve both turns"]
+      const notices = ctx.probe.filter((entry) => entry.hook === "retry").length
+      if (notices !== 1) return [`${notices} retry notices surfaced, expected exactly 1 (the discovery)`]
+      if (ctx.assistant.filter((m) => m === FLASH).length < 2) return ["the second turn did not run on the fallback"]
       if (!b.some((r) => r.status === 200)) return ["the fallback request did not finish normally"]
       if (!ctx.assistant.includes(FLASH)) return [`assistant models lack ${FLASH}`]
       const retried = ctx.probe.find((entry) => entry.hook === "retry")
@@ -338,6 +344,7 @@ async function runScenario(scenario, { root, keep, packageRoot }) {
     env.XDG_CACHE_HOME = path.join(xdg, "cache")
     env.XDG_STATE_HOME = path.join(xdg, "state")
 
+    let stepIndex = 0
     for (const step of scenario.steps) {
       const args = buildArgs("opencode", {
         prompt: step.prompt,
@@ -346,6 +353,10 @@ async function runScenario(scenario, { root, keep, packageRoot }) {
       })
       const result = await runProcess({ cmd: [hostBinary("opencode"), ...args], cwd: workspace, env, timeoutMs: 120000 })
       exitCodes.push(result.code)
+      stepIndex += 1
+      try {
+        fs.appendFileSync(path.join(work, "host-output.log"), `--- step ${stepIndex} exit ${result.code}\n${result.stdout}\n[stderr]\n${result.stderr}\n`)
+      } catch {}
       const out = `${result.stdout}\n${result.stderr}`
       if (result.spawnError) failures.push(`could not spawn opencode: ${result.stderr}`)
       if (result.timedOut) failures.push("timed out")

@@ -2,6 +2,9 @@ import { readConfig } from "@231self/opencode-shared/config.js"
 import { Judge, readJudgeNoise } from "./judge.js"
 import { resolvePool } from "./pool.js"
 import { loadPricing } from "./pricing.js"
+import fs from "node:fs"
+import path from "node:path"
+
 import { loadQualityScores } from "./quality.js"
 import {
   appendDecision,
@@ -12,6 +15,8 @@ import {
   readStats,
   readTurns,
   sessionHash,
+  stateRoot,
+  writeJsonAtomic,
   writePin,
   writeStats,
 } from "@231self/opencode-shared/state.js"
@@ -83,6 +88,66 @@ export function cooldownFor(config, error) {
   }
   if (status === 429) return Number(failover.cooldownMs) || 300_000
   return Number(failover.serverCooldownMs) || 60_000
+}
+
+/**
+ * Learned prefill ceilings: the largest input a model was observed serving
+ * before oMLX's prefill memory guard rejected it. The rejection is a hard
+ * capacity fact about this model on this hardware — a real limit the
+ * catalog's `limit.context` does not know. Once learned, routing keeps
+ * oversized turns away from the model instead of rediscovering the guard on
+ * every turn, with a failed request and a host retry notice each time.
+ */
+export function guardsPath(env = process.env) {
+  return path.join(stateRoot(env), "prefill-guards.json")
+}
+
+export function readGuards(env = process.env) {
+  try {
+    return JSON.parse(fs.readFileSync(guardsPath(env), "utf8"))
+  } catch {
+    return {}
+  }
+}
+
+/** The guard's own numbers: `X GB estimated peak against Y GB allowed`. */
+function guardRatio(error) {
+  const text = `${error?.message ?? ""} ${error?.response?.body ?? ""}`
+  const match = text.match(/([\d.]+)\s*GB estimated peak against ([\d.]+)\s*GB allowed/i)
+  const peak = Number(match?.[1])
+  const allowed = Number(match?.[2])
+  return match && peak > 0 && allowed > 0 ? Math.min(1, allowed / peak) : null
+}
+
+/**
+ * Record what fits. The rejected size `N` is a known failure; the guard's
+ * own ratio scales it to the largest size that could possibly fit (memory
+ * grows with tokens, so allowed/peak is an upper bound — the true fit is
+ * lower when the model's weights take a fixed share). Routing adds its own
+ * margin below that bound.
+ */
+function writeGuard(reference, rejectedTokens, error, env) {
+  const guards = readGuards(env)
+  const key = `${reference.providerID}/${reference.id ?? reference.modelID}`
+  const fit = Math.round(rejectedTokens * (guardRatio(error) ?? 1))
+  const previous = Number(guards[key]?.maxInputTokens) || 0
+  guards[key] = {
+    maxInputTokens: Math.max(previous, fit),
+    at: Date.now(),
+  }
+  try {
+    writeJsonAtomic(guardsPath(env), guards)
+  } catch {
+    // A missing ceiling is a missed optimisation, never a broken turn.
+  }
+  return guards[key]
+}
+
+/** The learned ceiling for a model, or null when none is known. */
+export function guardCeiling(guards, reference) {
+  const key = `${reference.providerID}/${reference.id ?? reference.modelID}`
+  const value = Number(guards?.[key]?.maxInputTokens) || 0
+  return value > 0 ? value : null
 }
 
 /** Unexpired blocks from a session pin. */
@@ -358,7 +423,19 @@ export class Router {
       const totalInput = lastContextTokens + promptTokens
       const sizedPrompt = !event?.prompt?.files?.length && !event?.prompt?.skills?.length
       const needsVerification = (model) => smaller(model) || (pending && !currentBudget)
-      const eligible = pool.filter((model) => !needsVerification(model) ||
+      // A model whose learned prefill ceiling this turn exceeds stays out:
+      // the guard already proved prompts this size do not fit on it, and
+      // rediscovering that costs a failed request and a host retry notice on
+      // every turn. If nothing survives the filter, the pool stands as-is
+      // rather than dead-ending the turn.
+      const guards = readGuards(this.env)
+      const fitsGuard = (model) => {
+        const ceiling = guardCeiling(guards, { providerID: model.providerID, id: model.modelID })
+        return ceiling == null || totalInput <= Math.floor(ceiling * 0.9)
+      }
+      const guarded = pool.filter((model) => fitsGuard(model))
+      const eligiblePool = guarded.length ? guarded : pool
+      const eligible = eligiblePool.filter((model) => !needsVerification(model) ||
         (measured && sizedPrompt && (!pending || completed) && totalInput <= inputBudget(model, config)))
       const stats = readStats(this.host, this.env) ?? { decisions: 0, switches: 0 }
 
@@ -528,6 +605,9 @@ export class Router {
         ...(result.pin ?? {}),
         lastApplied: applied,
         lastContextTokens,
+        // What this attempt tried to send: the calibration input for a
+        // prefill-guard rejection, if one comes back.
+        pendingInput: totalInput,
         ...(switched && targetModel && needsVerification(targetModel) ? { downgradeCompaction: null } : {}),
       }
       if (nextPin.model) {
@@ -595,6 +675,12 @@ export class Router {
       const now = Date.now()
       const cooldown = cooldownFor(config, event?.error)
       const pin = readPin(this.host, sessionID, this.env) ?? {}
+      if (capacityGuard) {
+        // The guard is a hard capacity fact about this model on this
+        // hardware: learn the ceiling from the turn it rejected.
+        const observed = Number(pin?.pendingInput) || Number(pin?.lastContextTokens) || 0
+        if (observed > 0) writeGuard(event.model, observed, event?.error, this.env)
+      }
       const providerWide = isProviderWide(event?.error)
       const blocked = upsertBlock(
         pin.blocked,
@@ -641,6 +727,9 @@ export class Router {
           // when the redirect stays inside the provider.
           redirect: to && !switched ? { from: failed, to, at: now } : null,
           model: null,
+          // Record what the switch actually applied, so surfaces that show
+          // "the running model" can find it while the pin is cleared.
+          ...(switched ? { lastApplied: to } : {}),
           forced: false,
           source: "failover",
         },

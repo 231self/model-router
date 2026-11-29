@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 
-import { ago, routerSidebarBlock } from "../src/tui-sidebar.js"
+import { ago, decisionLine, modelFromRef, routerSidebarBlock } from "../src/tui-sidebar.js"
 
 test("the router block leads with the decision, then the evidence", () => {
   const block = routerSidebarBlock({
@@ -70,4 +70,14 @@ test("a disabled router reports state, not a decision it is not making", () => {
   expect(block.items[1]).toBe("running deepseek/deepseek-flash")
   // No "kept for cache": nothing is deciding while the router is off.
   expect(block.items.some((item) => item.includes("kept for cache"))).toBe(false)
+})
+
+test("the block shows the running model after failover clears the pin", () => {
+  // Failover writes `model: null` (routing is free again) and the decision
+  // log stores `chosen`, not `model`. The panel must still name what runs.
+  expect(modelFromRef("deepseek/deepseek-flash")).toEqual({ providerID: "deepseek", id: "deepseek-flash" })
+  expect(decisionLine(null, modelFromRef("deepseek/deepseek-flash"))).toBe("running deepseek/deepseek-flash")
+  // And with a reason from the decision, it stays one line.
+  expect(decisionLine({ reason: "pin-kept" }, modelFromRef("deepseek/deepseek-flash"))).toContain("running deepseek/deepseek-flash ·")
+  expect(modelFromRef("nope")).toBe(null)
 })

@@ -5,7 +5,9 @@ import path from "node:path"
 
 import { readConfig, saveConfig } from "@231self/opencode-shared/config.js"
 import { writeJudgeNoise } from "../src/judge.js"
-import { Router, cooldownFor, isFailoverError, isProviderWide } from "../src/router.js"
+import {
+  guardCeiling,
+  readGuards, Router, cooldownFor, isFailoverError, isProviderWide } from "../src/router.js"
 import { appendDecision, appendTurn, readDecisions, readPin, sessionHash, writePin } from "@231self/opencode-shared/state.js"
 
 const MODELS = [
@@ -686,4 +688,41 @@ test("compaction keeps the context it preserves along with the blocks", () => {
   const pin = readPin("opencode", "ses_1", env)
   expect(pin.blocked).toHaveLength(1)
   expect(pin.lastContextTokens).toBe(4200)
+})
+
+test("a learned prefill ceiling keeps later turns away from the model", async () => {
+  const env = tempEnv()
+  // The rejected attempt: a 50k-token turn on deepseek-flash.
+  writePin("opencode", "ses_1", { pendingInput: 50_000, lastContextTokens: 49_000 }, env)
+  const calls = []
+  const core = {
+    route: (input) => {
+      calls.push(structuredClone(input))
+      return decisionResponse({ providerID: "deepseek", id: "deepseek-v4-pro", chosen: "deepseek/deepseek-v4-pro" })
+    },
+  }
+  const { router } = harness({ env, core })
+  await router.retry({
+    sessionID: "ses_1",
+    model: { providerID: "deepseek", id: "deepseek-flash", variant: "default" },
+    error: {
+      type: "provider.unknown",
+      status: 200,
+      message: "oMLX prefill memory guard rejected this prompt: 29.06 GB estimated peak against 24.52 GB allowed",
+      response: { body: '{"error":{"code":"prefill_memory_exceeded"}}' },
+    },
+    attempt: 2,
+    decision: { retry: false },
+  })
+  // The ceiling is the guard's own ratio applied to the rejected size:
+  // 50k × 24.52/29.06 ≈ 42.2k — an upper bound, not a guess.
+  expect(guardCeiling(readGuards(env), { providerID: "deepseek", id: "deepseek-flash" })).toBe(
+    Math.round((50_000 * 24.52) / 29.06),
+  )
+
+  // Even once the cooldown block is gone, the ceiling still shapes routing:
+  // the oversized turn never goes back to the model that cannot hold it.
+  writePin("opencode", "ses_1", { lastContextTokens: 49_000 }, env)
+  await router.prompt({ sessionID: "ses_1", prompt: { text: "continue the refactor", files: [] } })
+  expect(calls[0].pool.map((model) => model.modelID)).toEqual(["deepseek-v4-pro"])
 })

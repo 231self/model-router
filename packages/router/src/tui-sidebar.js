@@ -56,6 +56,19 @@ export function modelRef(model) {
 }
 
 /**
+ * The `provider/id` label the decision log stores, back as a model ref.
+ * Failover clears `pin.model` (routing is free again) and the decision
+ * records carry `chosen`, not `model` — without this the panel shows
+ * "no model selected" while a model is plainly running.
+ */
+export function modelFromRef(ref) {
+  const text = String(ref ?? "")
+  const at = text.indexOf("/")
+  if (at <= 0 || at === text.length - 1) return null
+  return { providerID: text.slice(0, at), id: text.slice(at + 1) }
+}
+
+/**
  * The router's decision as one short line: which model, and why. Null when no
  * decision exists yet, in which case the model alone is shown — never a reason
  * the log does not contain.
@@ -124,11 +137,14 @@ export function registerRouterSidebar(context, options = {}) {
       const sessionID = context.ui?.router?.current?.()?.sessionID
       const pin = sessionID ? readPin(HOST, sessionID) : null
       const last = readDecisions(HOST, 1)[0] ?? null
+      // What is running: the pin when one is active, else what the last
+      // switch actually applied, else the decision log's chosen model.
+      const running = pin?.model ?? pin?.lastApplied ?? modelFromRef(last?.chosen)
       let quality = null
       try {
         const cache = readQualityCache()
         const scores = cache?.scores ?? null
-        const model = pin?.model ?? last?.model ?? null
+        const model = running
         const key = model ? `${model.providerID}/${model.id ?? model.modelID}` : null
         const value = key ? scores?.[key] : null
         if (value != null) quality = { value, checkedAt: cache?.checkedAt ?? null }
@@ -138,7 +154,7 @@ export function registerRouterSidebar(context, options = {}) {
       return routerSidebarBlock({
         enabled: Boolean(config.enabled),
         policy: config.policy,
-        model: pin?.model ?? last?.model ?? null,
+        model: running,
         // The last decision is the router's verdict: which model and why.
         decision: last,
         pin,
