@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.3 — 2026-11-29
+
+### Fixed
+
+- The oMLX prefill memory guard is treated as a model failure. The guard
+  rejects one oversized prompt upfront (`prefill_memory_exceeded`, mapped by
+  the host to a `provider.invalid-request` 400 or a `provider.unknown`
+  stream error with status 200), and neither matched the failover
+  classifiers — so the router neither blocked nor fell back, and the host
+  resent the identical doomed prompt (observed: 11 unchanged sends). Now:
+  an eligible fallback is delivered in-turn via the session switch; with no
+  effective fallback the host's retry is vetoed, ending the turn with one
+  send and a decision record naming the guard. An ordinary HTTP 400 remains
+  a bad request and does not route around the provider.
+
 ## 0.6.2 — 2026-11-29
 
 ### Fixed

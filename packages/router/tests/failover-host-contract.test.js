@@ -3,7 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { appendDecision, readPin } from "@231self/opencode-shared/state.js"
+import { appendDecision, readDecisions, readPin, writePin } from "@231self/opencode-shared/state.js"
 
 import { Router } from "../src/router.js"
 
@@ -84,7 +84,7 @@ function host({ env, router, session, providers, fail }) {
         model: { ...resolve.model },
         error,
         attempt,
-        decision: { retry: false },
+        decision: error?.hostRetry ? { retry: true, delay: 1 } : { retry: false },
       }
       await router.retry(event)
       if (event.decision?.retry !== true) {
@@ -208,4 +208,93 @@ test("a failed session switch stays bounded and keeps the block", async () => {
   expect(hostLoop.requests.every((r) => r.providerID === MIMO.providerID)).toBe(true)
   const pin = readPin("opencode", "ses_1", env)
   expect(pin.blocked.some((b) => b.id === MIMO.id)).toBe(true)
+})
+
+test("a prefill memory guard is a model failure and delivers the fallback", async () => {
+  const env = tempEnv()
+  seedDecision(env)
+  const session = { model: { ...MIMO } }
+  const providers = {
+    "xiaomi-token-plan-sgp": ["mimo-v2.6-pro"],
+    deepseek: ["deepseek-flash"],
+  }
+  const router = new Router({ ctx: {}, env, host: "opencode", configOptions: {} })
+  const hostLoop = host({
+    env,
+    router,
+    session,
+    providers,
+    fail: (m) =>
+      m.providerID === MIMO.providerID
+        ? {
+            type: "provider.unknown",
+            status: 200,
+            hostRetry: true,
+            message: "oMLX prefill memory guard rejected this prompt: 29.06 GB estimated peak against 24.52 GB allowed",
+            response: { body: '{"error":{"code":"prefill_memory_exceeded"}}' },
+          }
+        : null,
+  })
+
+  await hostLoop.runTurn()
+
+  expect(hostLoop.noRoute()).toBeNull()
+  expect(hostLoop.requests.filter((r) => r.providerID === MIMO.providerID)).toHaveLength(1)
+  expect(hostLoop.requests.map((r) => `${r.providerID}/${r.id}`)).toContain("deepseek/deepseek-flash")
+})
+
+test("a prefill memory guard with no fallback vetoes the unchanged retry", async () => {
+  const env = tempEnv()
+  seedDecision(env)
+  const session = { model: { ...MIMO } }
+  const providers = { "xiaomi-token-plan-sgp": ["mimo-v2.6-pro"], deepseek: ["deepseek-flash"] }
+  const router = new Router({ ctx: {}, env, host: "opencode", configOptions: {} })
+  const hostLoop = host({
+    env,
+    router,
+    session,
+    providers,
+    fail: () => ({
+      type: "provider.unknown",
+      status: 200,
+      hostRetry: true,
+      message: "oMLX prefill memory guard rejected this prompt: 29.06 GB estimated peak against 24.52 GB allowed",
+      response: { body: '{"error":{"code":"prefill_memory_exceeded"}}' },
+    }),
+  })
+  // No usable fallback: the only other model is blocked beforehand.
+  writePin("opencode", "ses_1", {
+    blocked: [{ providerID: "deepseek", id: "deepseek-flash", until: Date.now() + 600_000, reason: "500" }],
+  }, env)
+
+  await hostLoop.runTurn()
+
+  // Exactly one send: the host's proposed retry must be vetoed.
+  expect(hostLoop.requests).toHaveLength(1)
+  const decisions = readDecisions("opencode", 5, env)
+  expect(decisions.some((d) => d.stage === "failover/blocked")).toBe(true)
+})
+
+test("an ordinary 400 is not a model failure", async () => {
+  const env = tempEnv()
+  seedDecision(env)
+  const session = { model: { ...MIMO } }
+  const providers = {
+    "xiaomi-token-plan-sgp": ["mimo-v2.6-pro"],
+    deepseek: ["deepseek-flash"],
+  }
+  const router = new Router({ ctx: {}, env, host: "opencode", configOptions: {} })
+  const hostLoop = host({
+    env,
+    router,
+    session,
+    providers,
+    fail: () => ({ type: "provider.invalid-request", status: 400, message: "invalid request" }),
+  })
+
+  await hostLoop.runTurn()
+
+  expect(hostLoop.requests.filter((r) => r.providerID !== MIMO.providerID)).toHaveLength(0)
+  expect(hostLoop.switches).toHaveLength(0)
+  expect(readPin("opencode", "ses_1", env)?.blocked ?? []).toHaveLength(0)
 })

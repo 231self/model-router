@@ -31,6 +31,7 @@ import { fileURLToPath } from "node:url"
 
 import { buildArgs, exportSession, hostBinary, hostVersion, makeEnv, parseSessionIDs, runProcess } from "./lib/hosts.mjs"
 import { startMockProvider } from "./lib/mock-providers.mjs"
+import { readProbeLog, writeProbePlugin } from "./lib/probe-plugin.mjs"
 import { startStubJudge } from "./lib/stub-judge.mjs"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -157,6 +158,132 @@ const SCENARIOS = [
       return []
     },
   },
+  {
+    // The oMLX prefill memory guard: an upfront capacity rejection mapped to
+    // HTTP 400 `prefill_memory_exceeded`. Retrying the identical prompt on
+    // the identical model can never succeed; the router must treat it as a
+    // model-level failure and deliver an eligible fallback.
+    id: "memory-guard-fallback",
+    pool: [MIMO, FLASH],
+    quality: { [MIMO]: 0.8, [FLASH]: 0.55 },
+    providers: {
+      [A]: {
+        models: ["mimo-v2.6-pro"],
+        fail: () => ({
+          status: 400,
+          message: "oMLX prefill memory guard rejected this prompt: 29.06 GB estimated peak against 24.52 GB allowed",
+          type: "invalid-request",
+          code: "prefill_memory_exceeded",
+        }),
+      },
+      [B]: { models: ["deepseek-flash"], fail: () => null },
+    },
+    steps: [{ prompt: "say ok" }],
+    check(ctx) {
+      const a = ctx.mocks[A].requests.filter((r) => r.path.includes("chat/completions"))
+      const b = ctx.mocks[B].requests.filter((r) => r.path.includes("chat/completions"))
+      if (a.length !== 1) return [`the rejected prompt was resent unchanged ${a.length} times, expected exactly 1`]
+      if (b.length < 1) return ["no eligible fallback received a request"]
+      if (!b.some((r) => r.status === 200)) return ["the fallback request did not finish normally"]
+      if (!ctx.assistant.includes(FLASH)) return [`assistant models lack ${FLASH}`]
+      const retried = ctx.probe.find((entry) => entry.hook === "retry")
+      if (!retried) return ["the host never surfaced a retry envelope to the plugin"]
+      // The failing dispatch is the coding turn (primary), never the judge
+      // (which is called outside the host pipeline) or a compaction request.
+      const kinds = ctx.probe
+        .filter((entry) => entry.hook === "model.request" && entry.model?.id === "mimo-v2.6-pro")
+        .map((entry) => entry.kind)
+      if (kinds.length && kinds.some((kind) => kind !== "primary")) {
+        return [`the failing dispatch kinds were ${JSON.stringify(kinds)}, expected primary`]
+      }
+      return []
+    },
+  },
+  {
+    // No eligible fallback: the result must be a clear failure after exactly
+    // one send — not an unchanged retry loop.
+    id: "memory-guard-no-fallback",
+    pool: [MIMO],
+    quality: { [MIMO]: 0.8 },
+    providers: {
+      [A]: {
+        models: ["mimo-v2.6-pro"],
+        fail: () => ({
+          status: 400,
+          message: "oMLX prefill memory guard rejected this prompt: 29.06 GB estimated peak against 24.52 GB allowed",
+          type: "invalid-request",
+          code: "prefill_memory_exceeded",
+        }),
+      },
+    },
+    expectTurnFailure: true,
+    steps: [{ prompt: "say ok" }],
+    check(ctx) {
+      const a = ctx.mocks[A].requests.filter((r) => r.path.includes("chat/completions"))
+      if (a.length !== 1) return [`the rejected prompt was resent unchanged ${a.length} times, expected exactly 1`]
+      if (!ctx.exitCodes.some((code) => code !== 0 && code != null)) {
+        return ["no clear failure: the host exited 0 despite the unservable prompt"]
+      }
+      const clear = ctx.decisions.some(
+        (d) => d.stage === "failover/blocked" || /memory|capacity/i.test(String(d.error ?? "")),
+      )
+      if (!clear) return ["no decision record explains the blocked outcome"]
+      return []
+    },
+  },
+  {
+    // Control: an ordinary HTTP 400 is a bad request, not a model failure.
+    // It must not block, switch, or route around the provider.
+    id: "invalid-request-control",
+    pool: [MIMO, FLASH],
+    quality: { [MIMO]: 0.8, [FLASH]: 0.55 },
+    providers: {
+      [A]: {
+        models: ["mimo-v2.6-pro"],
+        fail: () => ({ status: 400, message: "invalid request", type: "provider.invalid-request" }),
+      },
+      [B]: { models: ["deepseek-flash"], fail: () => null },
+    },
+    expectTurnFailure: true,
+    steps: [{ prompt: "say ok" }],
+    check(ctx) {
+      const b = ctx.mocks[B].requests.filter((r) => r.path.includes("chat/completions"))
+      if (b.length !== 0) return ["an ordinary 400 must not route around the provider"]
+      if (ctx.decisions.some((d) => d.stage === "failover/redirect")) {
+        return ["an ordinary 400 produced a failover decision"]
+      }
+      return []
+    },
+  },
+  {
+    // The same rejection arriving as the structured stream error — the form
+    // that made the host retry ("Retry due · attempt 2") and resend the
+    // identical oversized prompt.
+    id: "memory-guard-stream",
+    pool: [MIMO, FLASH],
+    quality: { [MIMO]: 0.8, [FLASH]: 0.55 },
+    providers: {
+      [A]: {
+        models: ["mimo-v2.6-pro"],
+        fail: () => ({
+          stream: true,
+          message: "oMLX prefill memory guard rejected this prompt: 29.06 GB estimated peak against 24.52 GB allowed",
+          type: "invalid-request",
+          code: "prefill_memory_exceeded",
+        }),
+      },
+      [B]: { models: ["deepseek-flash"], fail: () => null },
+    },
+    steps: [{ prompt: "say ok" }],
+    check(ctx) {
+      const a = ctx.mocks[A].requests.filter((r) => r.path.includes("chat/completions"))
+      const b = ctx.mocks[B].requests.filter((r) => r.path.includes("chat/completions"))
+      if (a.length !== 1) return [`the rejected prompt was resent unchanged ${a.length} times, expected exactly 1`]
+      if (b.length < 1) return ["no eligible fallback received a request"]
+      if (!ctx.assistant.includes(FLASH)) return [`assistant models lack ${FLASH}`]
+      return []
+    },
+  },
 ]
 
 async function runScenario(scenario, { root, keep, packageRoot }) {
@@ -168,6 +295,8 @@ async function runScenario(scenario, { root, keep, packageRoot }) {
     fs.mkdirSync(dir, { recursive: true })
   }
 
+  const probeDir = writeProbePlugin(path.join(work, "probe-plugin"))
+  const probeFile = path.join(work, "probe.jsonl")
   const stub = await startStubJudge()
   const mocks = {}
   for (const [id, spec] of Object.entries(scenario.providers)) {
@@ -175,6 +304,7 @@ async function runScenario(scenario, { root, keep, packageRoot }) {
   }
 
   const failures = []
+  const exitCodes = []
   let sessionID = null
   const assistant = []
   let sessionModel = null
@@ -189,7 +319,7 @@ async function runScenario(scenario, { root, keep, packageRoot }) {
       JSON.stringify(
         {
           $schema: "https://opencode.ai/config.json",
-          plugins: [packageRoot ?? REPO],
+          plugins: [probeDir, packageRoot ?? REPO],
           model: scenario.pool[0],
           agent: { title: { disable: true } },
           providers,
@@ -202,6 +332,7 @@ async function runScenario(scenario, { root, keep, packageRoot }) {
     fs.writeFileSync(configPath, JSON.stringify(routerConfig({ pool: scenario.pool, stubUrl: stub.url, quality: scenario.quality, opts: scenario.routerOpts }), null, 2))
 
     const env = makeEnv({ configPath, statePath: state })
+    env.OMLX_E2E_PROBE_OUT = probeFile
     env.XDG_DATA_HOME = path.join(xdg, "data")
     env.XDG_CONFIG_HOME = path.join(xdg, "config")
     env.XDG_CACHE_HOME = path.join(xdg, "cache")
@@ -214,10 +345,11 @@ async function runScenario(scenario, { root, keep, packageRoot }) {
         title: step.sameSession ? undefined : `failover-${scenario.id}`,
       })
       const result = await runProcess({ cmd: [hostBinary("opencode"), ...args], cwd: workspace, env, timeoutMs: 120000 })
+      exitCodes.push(result.code)
       const out = `${result.stdout}\n${result.stderr}`
       if (result.spawnError) failures.push(`could not spawn opencode: ${result.stderr}`)
       if (result.timedOut) failures.push("timed out")
-      if (!result.spawnError && !result.timedOut && result.code !== 0) {
+      if (!result.spawnError && !result.timedOut && result.code !== 0 && !scenario.expectTurnFailure) {
         failures.push(`opencode exited ${result.code}: ${String(result.stderr ?? "").trim().split("\n").slice(-6).join(" | ").slice(0, 600)}`)
       }
       if (/no-route/i.test(out)) failures.push("host reported provider.no-route")
@@ -243,7 +375,9 @@ async function runScenario(scenario, { root, keep, packageRoot }) {
       }
     }
 
-    failures.push(...scenario.check({ mocks, assistant, sessionModel, decisions }))
+    failures.push(
+      ...scenario.check({ mocks, assistant, sessionModel, decisions, probe: readProbeLog(probeFile), exitCodes }),
+    )
   } catch (error) {
     failures.push(String(error?.message ?? error))
   } finally {

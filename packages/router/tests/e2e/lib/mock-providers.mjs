@@ -36,10 +36,34 @@ export async function startMockProvider({ models, fail = () => false }) {
       }
 
       const failure = failFn({ model, body, request: entry })
+      if (failure?.stream) {
+        // The structured stream error form: HTTP 200 with an error event.
+        entry.status = 200
+        res.writeHead(200, { "content-type": "text/event-stream" })
+        res.write(
+          `data: ${JSON.stringify({
+            error: {
+              message: failure.message ?? "mock provider error",
+              type: failure.type ?? "server_error",
+              ...(failure.code ? { code: failure.code } : {}),
+            },
+          })}\n\n`,
+        )
+        res.end()
+        return
+      }
       if (failure) {
         entry.status = failure.status ?? 500
         res.writeHead(entry.status, { "content-type": "application/json" })
-        res.end(JSON.stringify({ error: { message: failure.message ?? "mock provider error", type: failure.type ?? "server_error" } }))
+        res.end(
+          JSON.stringify({
+            error: {
+              message: failure.message ?? "mock provider error",
+              type: failure.type ?? "server_error",
+              ...(failure.code ? { code: failure.code } : {}),
+            },
+          }),
+        )
         return
       }
 

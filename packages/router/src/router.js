@@ -32,6 +32,24 @@ const FAILOVER_STATUS = new Set([401, 402, 403, 408, 429])
 const FAILOVER_TEXT =
   /rate.?limit|overload|timeout|quota|unavailable|capacity|credit|billing|balance|insufficient|usage.?limit|exhaust|no more tokens/i
 const PROVIDER_WIDE_TEXT = /credit|billing|balance|insufficient|quota|usage.?limit|exhaust|account|organization/i
+/**
+ * The oMLX prefill memory guard and its kind: an upfront capacity rejection
+ * of one prompt by one model. Retrying the identical prompt on the identical
+ * model can never succeed, so it is a model-level failure like a 500 — but
+ * it arrives as HTTP 400 (JSON error form) or even status 200 (structured
+ * stream error form), where the host proposes retries. The host envelope
+ * keeps the code only inside `response.body`, never in `type`, so match the
+ * narrow signals: the code, or the guard's own wording in the message.
+ */
+const CAPACITY_GUARD_TEXT = /prefill_memory_exceeded|prefill memory guard/i
+
+function capacityGuardText(error) {
+  return `${error?.type ?? ""} ${error?.message ?? ""} ${error?.response?.body ?? ""}`
+}
+
+export function isCapacityGuard(error) {
+  return CAPACITY_GUARD_TEXT.test(capacityGuardText(error))
+}
 function inputBudget(model, config) {
   const context = Number(model?.limit?.context) || 0
   const output = Number(model?.limit?.output) || Infinity
@@ -571,7 +589,8 @@ export class Router {
       const sessionID = event?.sessionID
       const failed = refOf(event?.model)
       if (!sessionID || !failed) return
-      if (!isFailoverError(event?.error)) return
+      const capacityGuard = isCapacityGuard(event?.error)
+      if (!isFailoverError(event?.error) && !capacityGuard) return
 
       const now = Date.now()
       const cooldown = cooldownFor(config, event?.error)
@@ -659,8 +678,14 @@ export class Router {
         this.env,
       )
       // Keep the host's own retry policy unless it gave up and we have a
-      // different model to try.
-      if (!event.decision?.retry && to) {
+      // different model to try. A capacity guard with no effective redirect
+      // is the one case where a retry must be vetoed: the identical prompt
+      // on the identical model can never succeed, so the turn ends here with
+      // the recorded reason instead of an unchanged retry loop.
+      const redirected = Boolean(to) && (switched || to.providerID === event?.model?.providerID)
+      if (capacityGuard && !redirected) {
+        event.decision = { retry: false }
+      } else if (!event.decision?.retry && to) {
         event.decision = { retry: true, delay: Number(config.failover?.retryDelayMs) || 1000 }
       }
     } catch (error) {
