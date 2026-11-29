@@ -8,10 +8,17 @@ import http from "node:http"
  * the router must route around) or stream a normal completion. Every request
  * is recorded so a test can assert which provider and model actually received
  * the primary request — not merely what the plugin queued.
+ *
+ * `preflight` answers the oMLX memory-guard dry run
+ * (`/v1/prefill/preflight`). The default says "no guard here" (checked:
+ * false), which leaves the router's heuristic in charge — the unpatched
+ * server case. Return `{ fits, checked: true }` to simulate a server whose
+ * guard answers before dispatch.
  */
-export async function startMockProvider({ models, fail = () => false }) {
+export async function startMockProvider({ models, fail = () => false, preflight = () => null }) {
   const requests = []
   let failFn = fail
+  let preflightFn = preflight
 
   const server = http.createServer((req, res) => {
     const chunks = []
@@ -32,6 +39,16 @@ export async function startMockProvider({ models, fail = () => false }) {
         entry.status = 200
         res.writeHead(200, { "content-type": "application/json" })
         res.end(JSON.stringify({ object: "list", data: models.map((id) => ({ id, object: "model" })) }))
+        return
+      }
+
+      if (req.url === "/v1/prefill/preflight" || req.url === "/prefill/preflight") {
+        const answer = preflightFn({ model, body, request: entry })
+        entry.status = 200
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify(answer ?? { fits: true, checked: false, reason: "guard-unavailable" }),
+        )
         return
       }
 

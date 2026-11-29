@@ -1,6 +1,6 @@
 import { readConfig } from "@231self/opencode-shared/config.js"
 import { Judge, readJudgeNoise } from "./judge.js"
-import { resolvePool } from "./pool.js"
+import { isLoopback, providerBaseURLs, resolvePool } from "./pool.js"
 import { loadPricing } from "./pricing.js"
 import fs from "node:fs"
 import path from "node:path"
@@ -110,13 +110,31 @@ export function readGuards(env = process.env) {
   }
 }
 
-/** The guard's own numbers: `X GB estimated peak against Y GB allowed`. */
+/**
+ * The guard's own numbers as a ratio: what share of the rejected peak could
+ * possibly have fit. Prefers the structured `estimated_bytes`/`limit_bytes`
+ * fields the error body carries (added so clients branch on numbers, not
+ * message wording), then the message text for servers that predate them.
+ */
 function guardRatio(error) {
-  const text = `${error?.message ?? ""} ${error?.response?.body ?? ""}`
-  const match = text.match(/([\d.]+)\s*GB estimated peak against ([\d.]+)\s*GB allowed/i)
-  const peak = Number(match?.[1])
-  const allowed = Number(match?.[2])
-  return match && peak > 0 && allowed > 0 ? Math.min(1, allowed / peak) : null
+  let peak = 0
+  let allowed = 0
+  try {
+    const body = JSON.parse(error?.response?.body ?? "")
+    peak = Number(body?.error?.estimated_bytes ?? body?.estimated_bytes)
+    allowed = Number(body?.error?.limit_bytes ?? body?.limit_bytes)
+  } catch {
+    // Not JSON (or a stream error's text): fall through to the wording.
+  }
+  if (!(peak > 0 && allowed > 0)) {
+    const text = `${error?.message ?? ""} ${error?.response?.body ?? ""}`
+    const match =
+      text.match(/([\d.]+)\s*GB estimated peak against ([\d.]+)\s*GB allowed/i) ??
+      text.match(/would require ~?([\d.]+)\s*GB peak.*?limit is ([\d.]+)\s*GB/is)
+    peak = Number(match?.[1])
+    allowed = Number(match?.[2])
+  }
+  return peak > 0 && allowed > 0 ? Math.min(1, allowed / peak) : null
 }
 
 /**
@@ -148,6 +166,13 @@ export function guardCeiling(guards, reference) {
   const key = `${reference.providerID}/${reference.id ?? reference.modelID}`
   const value = Number(guards?.[key]?.maxInputTokens) || 0
   return value > 0 ? value : null
+}
+
+/** The guard's dry-run endpoint on a provider's base URL; the base may or
+ * may not carry the `/v1` suffix. */
+export function preflightURL(baseURL) {
+  const base = String(baseURL).replace(/\/+$/, "")
+  return `${base}${base.endsWith("/v1") ? "" : "/v1"}/prefill/preflight`
 }
 
 /** Unexpired blocks from a session pin. */
@@ -280,6 +305,7 @@ export class Router {
     telemetry = null,
     configOptions = {},
     appliedMode = "same-turn",
+    fetchImpl = globalThis.fetch,
   } = {}) {
     this.ctx = ctx
     this.host = host
@@ -289,6 +315,7 @@ export class Router {
     this.telemetry = telemetry
     this.configOptions = configOptions
     this.appliedMode = appliedMode
+    this.fetchImpl = fetchImpl ?? globalThis.fetch
     this.failures = new Map()
     this.lastJudgeError = null
   }
@@ -360,6 +387,60 @@ export class Router {
     }
   }
 
+  /**
+   * Ask each loopback provider's prefill memory guard — where the server has
+   * the dry-run endpoint (`/v1/prefill/preflight`, patched or newer oMLX) —
+   * whether a turn of this size would be admitted, BEFORE dispatch. A
+   * checked answer is ground truth and beats the learned ceiling in both
+   * directions, including letting a model back in once live memory says the
+   * turn fits again. Anything unknown (no endpoint, timeout, non-loopback)
+   * leaves the heuristic speaking. The probe carries token counts and the
+   * model id, never prompt content.
+   */
+  async preflightCheck(pool, totalInput) {
+    const answers = new Map()
+    if (!(totalInput > 0) || typeof this.fetchImpl !== "function") return answers
+    const { models = [], providers = [] } = (await this.catalog()) ?? {}
+    const providerURLs = providerBaseURLs(providers)
+    const modelURLs = new Map()
+    for (const model of models) {
+      const id = model.id ?? model.modelID
+      if (!id) continue
+      const url = model.settings?.baseURL ?? model.api?.url ?? providerURLs.get(model.providerID)
+      modelURLs.set(`${model.providerID}/${id}`, url)
+    }
+    const candidates = pool
+      .map((model) => ({
+        model,
+        base: modelURLs.get(`${model.providerID}/${model.modelID}`) ?? providerURLs.get(model.providerID),
+      }))
+      .filter((entry) => entry.base && isLoopback(entry.base))
+    await Promise.all(
+      candidates.map(async ({ model, base }) => {
+        const key = `${model.providerID}/${model.modelID}`
+        try {
+          const response = await this.fetchImpl(preflightURL(base), {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              model: model.modelID,
+              num_prompt_tokens: Math.round(totalInput),
+            }),
+            signal: AbortSignal.timeout(2000),
+          })
+          if (!response.ok) return
+          const body = await response.json()
+          if (typeof body?.fits === "boolean" && typeof body?.checked === "boolean") {
+            answers.set(key, { fits: body.fits, checked: body.checked })
+          }
+        } catch {
+          // No answer — the learned ceiling speaks for this model.
+        }
+      }),
+    )
+    return answers
+  }
+
   async prompt(event) {
     const promptStarted = Date.now()
     try {
@@ -426,10 +507,15 @@ export class Router {
       // A model whose learned prefill ceiling this turn exceeds stays out:
       // the guard already proved prompts this size do not fit on it, and
       // rediscovering that costs a failed request and a host retry notice on
-      // every turn. If nothing survives the filter, the pool stands as-is
+      // every turn. Where a local provider answers the pre-dispatch dry run,
+      // that checked answer is ground truth and beats the ceiling in both
+      // directions. If nothing survives the filter, the pool stands as-is
       // rather than dead-ending the turn.
       const guards = readGuards(this.env)
+      const preflight = await this.preflightCheck(pool, totalInput)
       const fitsGuard = (model) => {
+        const answer = preflight.get(`${model.providerID}/${model.modelID}`)
+        if (answer?.checked) return answer.fits
         const ceiling = guardCeiling(guards, { providerID: model.providerID, id: model.modelID })
         return ceiling == null || totalInput <= Math.floor(ceiling * 0.9)
       }

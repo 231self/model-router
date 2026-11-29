@@ -206,6 +206,42 @@ const SCENARIOS = [
     },
   },
   {
+    // The pre-dispatch dry run (`/v1/prefill/preflight`, patched or newer
+    // oMLX): the router asks first and routes around BEFORE sending, so the
+    // guard is never rediscovered and nothing surfaces in the UI. The mock's
+    // chat handler still carries the guard failure — receiving even one chat
+    // request would mean the dry run did not protect the turn.
+    id: "memory-guard-preflight",
+    pool: [MIMO, FLASH],
+    quality: { [MIMO]: 0.8, [FLASH]: 0.55 },
+    providers: {
+      [A]: {
+        models: ["mimo-v2.6-pro"],
+        preflight: () => ({ fits: false, checked: true, reason: "prefill_memory_exceeded" }),
+        fail: () => ({
+          status: 400,
+          message: "oMLX prefill memory guard rejected this prompt: 29.06 GB estimated peak against 24.52 GB allowed",
+          type: "invalid-request",
+          code: "prefill_memory_exceeded",
+        }),
+      },
+      [B]: { models: ["deepseek-flash"], fail: () => null },
+    },
+    steps: [{ prompt: "say ok" }, { prompt: "continue", sameSession: true }],
+    check(ctx) {
+      const a = ctx.mocks[A].requests.filter((r) => r.path.includes("chat/completions"))
+      const b = ctx.mocks[B].requests.filter((r) => r.path.includes("chat/completions"))
+      const dryRuns = ctx.mocks[A].requests.filter((r) => r.path.includes("prefill/preflight"))
+      if (dryRuns.length < 1) return ["the router never asked the dry-run endpoint"]
+      if (a.length !== 0) return [`the guarded model was dispatched ${a.length} times despite the dry run saying no fit`]
+      if (b.length < 1) return ["no fallback served the turn"]
+      const notices = ctx.probe.filter((entry) => entry.hook === "retry").length
+      if (notices !== 0) return [`${notices} retry notices surfaced, expected 0 — this path must be silent`]
+      if (ctx.assistant.filter((m) => m === FLASH).length < 2) return ["both turns did not run on the fallback"]
+      return []
+    },
+  },
+  {
     // No eligible fallback: the result must be a clear failure after exactly
     // one send — not an unchanged retry loop.
     id: "memory-guard-no-fallback",
@@ -306,7 +342,7 @@ async function runScenario(scenario, { root, keep, packageRoot }) {
   const stub = await startStubJudge()
   const mocks = {}
   for (const [id, spec] of Object.entries(scenario.providers)) {
-    mocks[id] = await startMockProvider({ models: spec.models, fail: spec.fail })
+    mocks[id] = await startMockProvider({ models: spec.models, fail: spec.fail, preflight: spec.preflight })
   }
 
   const failures = []

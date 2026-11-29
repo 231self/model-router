@@ -7,6 +7,7 @@ import { readConfig, saveConfig } from "@231self/opencode-shared/config.js"
 import { writeJudgeNoise } from "../src/judge.js"
 import {
   guardCeiling,
+  guardsPath,
   readGuards, Router, cooldownFor, isFailoverError, isProviderWide } from "../src/router.js"
 import { appendDecision, appendTurn, readDecisions, readPin, sessionHash, writePin } from "@231self/opencode-shared/state.js"
 
@@ -105,7 +106,7 @@ function decisionResponse(overrides = {}) {
   }
 }
 
-function harness({ sessionModel, env, core } = {}) {
+function harness({ sessionModel, env, core, fetchImpl } = {}) {
   const switches = []
   const ctx = {
     session: {
@@ -134,7 +135,7 @@ function harness({ sessionModel, env, core } = {}) {
   }
   return {
     switches,
-    router: new Router({ ctx, env, core, judge, host: "opencode" }),
+    router: new Router({ ctx, env, core, judge, host: "opencode", fetchImpl }),
   }
 }
 
@@ -725,4 +726,91 @@ test("a learned prefill ceiling keeps later turns away from the model", async ()
   writePin("opencode", "ses_1", { lastContextTokens: 49_000 }, env)
   await router.prompt({ sessionID: "ses_1", prompt: { text: "continue the refactor", files: [] } })
   expect(calls[0].pool.map((model) => model.modelID)).toEqual(["deepseek-v4-pro"])
+})
+
+test("a learned prefill ceiling prefers the error body's structured numbers", async () => {
+  const env = tempEnv()
+  // The rejected attempt: a 50k-token turn on deepseek-flash.
+  writePin("opencode", "ses_1", { pendingInput: 50_000, lastContextTokens: 49_000 }, env)
+  const { router } = harness({
+    env,
+    core: {
+      route: () =>
+        decisionResponse({ providerID: "deepseek", id: "deepseek-v4-pro", chosen: "deepseek/deepseek-v4-pro" }),
+    },
+  })
+  await router.retry({
+    sessionID: "ses_1",
+    model: { providerID: "deepseek", id: "deepseek-flash", variant: "default" },
+    error: {
+      type: "provider.invalid-request",
+      status: 400,
+      // Deliberately no numbers in the wording: only the body carries them.
+      message: "the server rejected this prompt",
+      response: {
+        body: JSON.stringify({
+          error: {
+            code: "prefill_memory_exceeded",
+            estimated_bytes: 31_234_000_000,
+            limit_bytes: 26_323_000_000,
+          },
+        }),
+      },
+    },
+    attempt: 1,
+    decision: { retry: false },
+  })
+  // Ceiling = rejected size × limit / estimated — from the structured
+  // fields, not a regex over a human sentence.
+  expect(guardCeiling(readGuards(env), { providerID: "deepseek", id: "deepseek-flash" })).toBe(
+    Math.round((50_000 * 26_323_000_000) / 31_234_000_000),
+  )
+})
+
+test("a checked preflight answer beats the learned ceiling in both directions", async () => {
+  const env = tempEnv()
+  const probeAnswers = new Map()
+  const probed = []
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body)
+    probed.push({ url, body })
+    const answer = probeAnswers.get(body.model)
+    return { ok: answer != null, json: async () => answer ?? {} }
+  }
+  const models = MODELS.map((model) => ({
+    ...model,
+    settings: { baseURL: "http://127.0.0.1:9911/v1" },
+  }))
+  const calls = []
+  const core = {
+    route: (input) => {
+      calls.push(structuredClone(input))
+      return decisionResponse({ providerID: "deepseek", id: "deepseek-v4-pro", chosen: "deepseek/deepseek-v4-pro" })
+    },
+  }
+  const { router } = harness({ env, core, fetchImpl })
+  router.ctx.model.list = async () => models
+
+  // The dry run says the turn does not fit deepseek-flash: it stays out with
+  // no learned ceiling involved, and the probe never touches prompt content.
+  probeAnswers.set("deepseek-flash", { fits: false, checked: true })
+  await router.prompt({ sessionID: "ses_1", prompt: { text: "continue the refactor", files: [] } })
+  expect(calls[0].pool.map((model) => model.modelID)).toEqual(["deepseek-v4-pro"])
+  expect(probed[0].url).toBe("http://127.0.0.1:9911/v1/prefill/preflight")
+  expect(probed.every((entry) => !("prompt" in entry.body))).toBe(true)
+
+  // The learned ceiling would keep it out — but the dry run now says the
+  // turn fits (memory freed up), and live truth wins.
+  fs.writeFileSync(
+    guardsPath(env),
+    JSON.stringify({ "deepseek/deepseek-flash": { maxInputTokens: 1, at: Date.now() } }),
+  )
+  probeAnswers.set("deepseek-flash", { fits: true, checked: true })
+  await router.prompt({ sessionID: "ses_1", prompt: { text: "continue the refactor", files: [] } })
+  expect(calls[1].pool.map((model) => model.modelID).sort()).toEqual(["deepseek-flash", "deepseek-v4-pro"])
+
+  // No answer at all (unpatched server: no endpoint) — the heuristic speaks.
+  probeAnswers.delete("deepseek-flash")
+  await router.prompt({ sessionID: "ses_1", prompt: { text: "continue the refactor", files: [] } })
+  expect(calls[2].pool.map((model) => model.modelID)).toEqual(["deepseek-v4-pro"])
 })

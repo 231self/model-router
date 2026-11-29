@@ -32,7 +32,7 @@ export function matchesGlob(pattern, value) {
   return new RegExp(`^${escaped}$`, "i").test(value)
 }
 
-function isLoopback(baseURL) {
+export function isLoopback(baseURL) {
   if (!baseURL) return false
   try {
     const hostname = new URL(baseURL).hostname
@@ -42,7 +42,7 @@ function isLoopback(baseURL) {
   }
 }
 
-function providerBaseURLs(providers) {
+export function providerBaseURLs(providers) {
   const map = new Map()
   for (const entry of providers ?? []) {
     const info = entry?.info ?? entry
