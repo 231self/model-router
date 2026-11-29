@@ -657,3 +657,33 @@ test("the switch threshold floors at the calibrated judge noise band", async () 
   await router.prompt({ sessionID: "ses_1", prompt: { text: "third" } })
   expect(requests.at(-1).settings.pin.switchThreshold).toBeCloseTo(0.12, 6)
 })
+
+test("compaction keeps cooldown blocks", () => {
+  // A compaction invalidates the routing pin (the context changed) but not
+  // provider-health state: losing the block would send the next turn back to
+  // the provider that just failed, while its cooldown is still running.
+  const env = tempEnv()
+  const until = Date.now() + 600_000
+  writePin("opencode", "ses_1", { blocked: [{ providerID: "deepseek", id: "deepseek-flash", until, reason: "500" }] }, env)
+  const { router } = harness({ env })
+  router.compaction({ sessionID: "ses_1" })
+  const pin = readPin("opencode", "ses_1", env)
+  expect(pin.blocked).toHaveLength(1)
+  expect(pin.blocked[0].id).toBe("deepseek-flash")
+})
+
+test("compaction keeps the context it preserves along with the blocks", () => {
+  const env = tempEnv()
+  const until = Date.now() + 600_000
+  writePin(
+    "opencode",
+    "ses_1",
+    { lastContextTokens: 4200, blocked: [{ providerID: "deepseek", id: "deepseek-flash", until, reason: "500" }] },
+    env,
+  )
+  const { router } = harness({ env })
+  router.compaction({ sessionID: "ses_1" })
+  const pin = readPin("opencode", "ses_1", env)
+  expect(pin.blocked).toHaveLength(1)
+  expect(pin.lastContextTokens).toBe(4200)
+})

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.2 — 2026-11-29
+
+### Fixed
+
+- Cooldown blocks survive compaction. The compaction hook cleared the whole
+  routing pin, including the provider-cooldown blocks, so the turn after any
+  compaction routed straight back to the provider that had just failed. The
+  pin still resets — compaction invalidates routing state — but the blocks
+  are provider-health state with their own expiry and are kept. The
+  real-host regression now asserts the blocked provider is contacted exactly
+  once per failure, across a Continue turn.
+
 ## 0.6.1 — 2026-11-29
 
 ### Fixed

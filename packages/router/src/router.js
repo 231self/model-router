@@ -758,7 +758,20 @@ export class Router {
     try {
       // This hook runs before summarization, not after a checkpoint is applied.
       const pin = readPin(this.host, sessionID, this.env)
-      if (!pin?.downgradeCompaction) clearPin(this.host, sessionID, this.env)
+      if (!pin?.downgradeCompaction) {
+        // Compaction invalidates the routing pin — the context changed — but
+        // cooldown blocks are provider-health state with their own expiry.
+        // Losing them sends the next turn straight back to the provider that
+        // just failed.
+        const blocked = activeBlocks(pin)
+        clearPin(this.host, sessionID, this.env)
+        if (blocked.length) {
+          // `writePin` replaces the file: merge onto what clearPin preserved
+          // (context counters) instead of overwriting it.
+          const cleared = readPin(this.host, sessionID, this.env) ?? {}
+          writePin(this.host, sessionID, { ...cleared, blocked }, this.env)
+        }
+      }
     } catch {
       // ignore
     }

@@ -75,14 +75,14 @@ function providerConfig(id, url, models) {
   }
 }
 
-function routerConfig({ pool, stubUrl, quality }) {
+function routerConfig({ pool, stubUrl, quality, opts }) {
   return {
     enabled: true,
     policy: "quality",
     pool: { source: "list", models: pool, minContext: 32000, requireTools: true },
     judge: { enabled: true, model: "stub-judge-4B", baseURL: `${stubUrl}/v1`, timeoutMs: 1500 },
     quality: { source: "manual", overrides: quality },
-    failover: { retryDelayMs: 200, serverCooldownMs: 60000 },
+    failover: { retryDelayMs: 200, serverCooldownMs: opts?.serverCooldownMs ?? 60000 },
     pin: { switchThreshold: 0.12, cacheHitRatio: 0.8 },
     telemetry: { enabled: true },
   }
@@ -135,6 +135,9 @@ const SCENARIOS = [
     id: "continue-intent",
     pool: [MIMO, FLASH],
     quality: { [MIMO]: 0.8, [FLASH]: 0.55 },
+    // A long cooldown removes any timing race: within it, the failed
+    // provider must not be contacted again, block or no block.
+    routerOpts: { serverCooldownMs: 600000 },
     providers: {
       [A]: { models: ["mimo-v2.6-pro"], fail: () => ({ status: 500, message: "mock 500" }) },
       [B]: { models: ["deepseek-flash"], fail: () => null },
@@ -142,8 +145,9 @@ const SCENARIOS = [
     steps: [{ prompt: "say ok" }, { prompt: "continue", sameSession: true }],
     check(ctx) {
       const a = ctx.mocks[A].requests.filter((r) => r.path.includes("chat/completions"))
-      // One failed attempt, then cooldown: no retry storm, no loop back.
-      if (a.length > 2) return [`the blocked provider was retried ${a.length} times (loop?)`]
+      // Exactly one failed attempt, then the cooldown holds: the Continue
+      // turn must not route back to the blocked provider at all.
+      if (a.length !== 1) return [`the blocked provider was contacted ${a.length} times, expected exactly 1`]
       if (ctx.sessionModel !== FLASH) {
         return [`selected model after failover is ${ctx.sessionModel}, expected ${FLASH}`]
       }
@@ -195,7 +199,7 @@ async function runScenario(scenario, { root, keep, packageRoot }) {
       ),
     )
     const configPath = path.join(work, "router-config.json")
-    fs.writeFileSync(configPath, JSON.stringify(routerConfig({ pool: scenario.pool, stubUrl: stub.url, quality: scenario.quality }), null, 2))
+    fs.writeFileSync(configPath, JSON.stringify(routerConfig({ pool: scenario.pool, stubUrl: stub.url, quality: scenario.quality, opts: scenario.routerOpts }), null, 2))
 
     const env = makeEnv({ configPath, statePath: state })
     env.XDG_DATA_HOME = path.join(xdg, "data")
