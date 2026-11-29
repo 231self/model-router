@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.7.0 — 2026-11-29
+
+### Added
+
+- Pre-dispatch memory-guard probe. Where a local oMLX exposes the dry-run
+  endpoint (`/v1/prefill/preflight`, proposed upstream as
+  jundot/omlx#5773), the router asks "would this turn fit right now?"
+  before sending and routes oversized turns to another model up front —
+  zero dispatches to the guarded model, zero retry notices in the UI
+  (real-host scenario). The probe is loopback-only and carries token
+  counts and the model id, never prompt content. A checked answer beats
+  the learned ceiling in both directions, including letting a model back
+  in once live memory frees up.
+- Learned prefill ceilings for servers without that endpoint (older
+  oMLX — the common case). A guard rejection records a per-model ceiling
+  from the guard's own numbers: the error body's structured
+  `estimated_bytes`/`limit_bytes`, not message wording. One discovery
+  replaces a failed request on every later turn. The ceiling is a
+  heuristic, not a wall: sized with the guard's ratio and margin, pinned
+  and forced models are still tried, and turns never dead-end.
+
+### Fixed
+
+- The sidebar no longer shows "no model selected" after a failover clears
+  the routing pin. The running model now resolves from the pin, then the
+  last applied switch, then the decision log's chosen model.
+
 ## 0.6.3 — 2026-11-29
 
 ### Fixed
