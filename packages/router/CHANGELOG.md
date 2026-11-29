@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.1 — 2026-11-29
+
+### Fixed
+
+- Cross-provider failover now delivers the fallback request. The host's
+  `experimental.model.resolve` hook may only move a request within one
+  provider; swapping providers there ended the turn with `provider.no-route`
+  before any request went out. Cross-provider failover now switches the
+  session model (the host's retry re-resolves it), and the resolve hook only
+  serves same-provider swaps.
+- Failover is regression-tested through the real V2 host against two local
+  mock providers (`bun run test:e2e:failover`): the fallback must receive the
+  primary request in the same turn, the turn must finish without
+  `provider.no-route`, same-provider fallbacks keep working, and a Continue
+  prompt must neither loop nor corrupt the selected model. The pre-fix code
+  fails that regression with the original incident's signature.
+
 ## 0.6.0 — 2026-11-26
 
 ### Added

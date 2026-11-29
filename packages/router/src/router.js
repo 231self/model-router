@@ -549,10 +549,22 @@ export class Router {
   }
 
   /**
-   * Provider failure: block the model for a cooldown, clear the pin, and queue
-   * a same-turn redirect to the next candidate from the last decision.
+   * Provider failure: block the model for a cooldown, clear the pin, and
+   * redirect the turn's next attempt to the next candidate.
+   *
+   * The redirect is usually cross-provider, and the host's
+   * `experimental.model.resolve` hook forbids that: it may only move a
+   * request to another model *within the same provider* — "a model from
+   * another provider fails as unavailable"
+   * (https://opencode.ai/docs/build/plugins/server). Swapping the provider
+   * there ends the turn with `provider.no-route` before any request is
+   * dispatched. The supported mechanism is the session switch: the host's
+   * retry re-resolves the session model, so switching here redirects the
+   * retry inside the same turn. A redirect that stays within one provider
+   * still goes through `resolveModel`, which leaves the session's selected
+   * model untouched.
    */
-  retry(event) {
+  async retry(event) {
     try {
       const config = this.config()
       if (config.failover?.enabled === false) return
@@ -575,13 +587,40 @@ export class Router {
       )
       const last = readDecisions(this.host, 1, this.env)[0] ?? null
       const to = nextCandidate(last, failed, blocked)
+      // Cross-provider failover must go through the session switch (see the
+      // doc comment); same-provider targets stay for `resolveModel`.
+      let switched = false
+      if (
+        to &&
+        event?.model?.providerID &&
+        to.providerID !== event.model.providerID &&
+        typeof this.ctx?.session?.switchModel === "function"
+      ) {
+        try {
+          await this.ctx.session.switchModel({
+            sessionID,
+            model: {
+              providerID: to.providerID,
+              id: to.id,
+              ...(to.variant && to.variant !== "default" ? { variant: to.variant } : {}),
+            },
+          })
+          switched = true
+        } catch {
+          // The switch is unavailable or failed. A same-provider redirect can
+          // still go through `resolveModel`; a cross-provider one stays
+          // blocked and the next turn re-routes normally.
+        }
+      }
       writePin(
         this.host,
         sessionID,
         {
           ...pin,
           blocked,
-          redirect: to ? { from: failed, to, at: now } : null,
+          // Consumed by the switch when it worked; kept for `resolveModel`
+          // when the redirect stays inside the provider.
+          redirect: to && !switched ? { from: failed, to, at: now } : null,
           model: null,
           forced: false,
           source: "failover",
@@ -650,6 +689,11 @@ export class Router {
       }
       if (!sameModel(current, redirect.from)) return
       if (blockedModel(activeBlocks(pin), redirect.to)) return
+      // The host forbids a resolve that moves the request to another
+      // provider ("a model from another provider fails as unavailable" →
+      // `provider.no-route`). Cross-provider failover arrives here already
+      // switched by `retry`; this hook only serves same-provider swaps.
+      if (redirect.to.providerID !== current.providerID) return
 
       event.model = {
         providerID: redirect.to.providerID,

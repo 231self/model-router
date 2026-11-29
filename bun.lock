@@ -14,7 +14,7 @@
     },
     "packages/router": {
       "name": "@231self/opencode-router",
-      "version": "0.6.0",
+      "version": "0.6.1",
       "bin": {
         "opencode-model-router": "bin/omlx-router.mjs",
         "omlx-router": "bin/omlx-router.mjs",
@@ -25,7 +25,7 @@
     },
     "packages/shared": {
       "name": "@231self/opencode-shared",
-      "version": "0.4.0",
+      "version": "0.4.1",
     },
   },
   "packages": {

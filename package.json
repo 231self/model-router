@@ -24,6 +24,7 @@
     "routing:eval": "bun packages/router/tests/routing-eval.mjs",
     "bench": "bun packages/router/tests/benchmark.mjs",
     "bench:long": "bun packages/router/tests/benchmark.mjs --long",
-    "quality:eval": "bun packages/router/tests/quality-eval.mjs"
+    "quality:eval": "bun packages/router/tests/quality-eval.mjs",
+    "test:e2e:failover": "bun packages/router/tests/e2e/failover.mjs"
   }
 }

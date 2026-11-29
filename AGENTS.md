@@ -50,6 +50,7 @@ bun test               # whole workspace (adapter + WASM bridges)
 bun run test:rust      # cargo test in both crates
 bun run check          # fmt + clippy + tests + two wasm size gates + security gate
 bun run security       # secret scan of the tree and every published tarball
+bun run test:e2e:failover  # real V2 host + two local mock providers; no keys, no paid calls
 ```
 
 Live-only checks (need oMLX and provider keys): `bun run test:e2e`,

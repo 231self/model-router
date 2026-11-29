@@ -1,5 +1,7 @@
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
+import { execFileSync } from "node:child_process"
 
 export function hostConfig(host, repo, model) {
   if (host === "kilo") {
@@ -23,12 +25,42 @@ export function writeHostConfig(host, workspace, repo, model) {
   return file
 }
 
+let cachedOpencodeBin = null
+
+export function hostVersion(bin) {
+  try {
+    return execFileSync(bin, ["--version"], { encoding: "utf8", timeout: 20000 }).trim().split("\n").pop() ?? ""
+  } catch {
+    return ""
+  }
+}
+
+/**
+ * The V2 client, not whatever `opencode` happens to be first in PATH: a V1
+ * install may shadow it, and these tests exercise V2 hooks. `OMLX_E2E_OPENCODE`
+ * overrides; otherwise prefer the self-updated binary in ~/.opencode/bin.
+ */
 export function hostBinary(host) {
-  return host === "kilo" ? "kilo" : "opencode"
+  if (host === "kilo") return "kilo"
+  if (cachedOpencodeBin) return cachedOpencodeBin
+  const candidates = [
+    process.env.OMLX_E2E_OPENCODE,
+    path.join(os.homedir(), ".opencode", "bin", "opencode"),
+    "opencode",
+  ].filter(Boolean)
+  for (const candidate of candidates) {
+    if (/v?2\./.test(hostVersion(candidate))) {
+      cachedOpencodeBin = candidate
+      return candidate
+    }
+  }
+  cachedOpencodeBin = "opencode"
+  return cachedOpencodeBin
 }
 
 export function buildArgs(host, { prompt, sessionID, model, agent, auto, title }) {
-  const args = host === "kilo" ? ["run", "--format", "json"] : ["run", "--standalone", "--format", "json"]
+  // `--standalone` is a global flag: it must precede the subcommand.
+  const args = host === "kilo" ? ["run", "--format", "json"] : ["--standalone", "run", "--format", "json"]
   if (sessionID) args.push("--session", sessionID)
   if (model) args.push("--model", model)
   if (agent) args.push("--agent", agent)
@@ -130,7 +162,7 @@ export function summariseExport(host, body) {
 
 export async function exportSession({ host, cwd, env, sessionID }) {
   const bin = hostBinary(host)
-  const cmd = host === "kilo" ? [bin, "export", sessionID] : [bin, "session", "export", sessionID]
+  const cmd = host === "kilo" ? [bin, "export", sessionID] : [bin, "--standalone", "session", "export", sessionID]
   const result = await runProcess({ cmd, cwd, env, timeoutMs: 60_000 })
   if (result.code !== 0) {
     throw new Error(`${cmd.join(" ")} failed (exit ${result.code}): ${result.stderr.slice(-500)}`)

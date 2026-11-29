@@ -121,3 +121,19 @@ not:
   inspection as planning; marker matching now uses word boundaries.
 
 All four are fixed; the scenarios above are the regression tests.
+
+## Failover regression (no keys, no paid calls)
+
+`bun run test:e2e:failover` runs the real V2 host against two local mock
+providers on loopback, with isolated XDG and router state — the installed
+client's config, sessions, and credentials are never touched. It asserts what
+unit fakes cannot: that the fallback provider **receives the primary request
+in the same turn** after the first provider answers 500, that the turn finishes
+without `provider.no-route`, that a same-provider fallback still swaps at
+resolve time, and that a Continue prompt neither loops nor corrupts the
+selected model while the failed provider is in cooldown.
+
+The host binary is resolved to a V2 client (`OMLX_E2E_OPENCODE` overrides;
+otherwise `~/.opencode/bin/opencode` before PATH, which may hold a V1 install).
+`--package <dir>` runs the scenarios against another plugin checkout — used to
+prove the pre-fix code fails the cross-provider scenario with `provider.no-route`.

@@ -268,7 +268,7 @@ test("does not switch when the decision matches the current model", async () => 
   expect(switches).toEqual([])
 })
 
-test("retry blocks the failed model and queues the next candidate", () => {
+test("retry blocks the failed model and queues the next candidate", async () => {
   const env = tempEnv()
   appendDecision(
     "opencode",
@@ -291,7 +291,7 @@ test("retry blocks the failed model and queues the next candidate", () => {
     attempt: 2,
     decision: { retry: true, delay: 100 },
   }
-  router.retry(event)
+  await router.retry(event)
 
   const pin = readPin("opencode", "ses_1", env)
   expect(pin.blocked).toHaveLength(1)
@@ -329,7 +329,7 @@ test("auth and billing cooldowns are short", () => {
   expect(cooldownFor(config, { status: 500 })).toBe(60_000)
 })
 
-test("a billing failure blocks the provider and redirects to another one", () => {
+test("a billing failure blocks the provider and switches the session to another one", async () => {
   const env = tempEnv()
   appendDecision(
     "opencode",
@@ -345,8 +345,8 @@ test("a billing failure blocks the provider and redirects to another one", () =>
     },
     env,
   )
-  const { router } = harness({ env })
-  router.retry({
+  const { router, switches } = harness({ env })
+  await router.retry({
     sessionID: "ses_1",
     model: { providerID: "deepseek", id: "deepseek-flash", variant: "default" },
     error: { status: 402, message: "insufficient credits" },
@@ -355,14 +355,17 @@ test("a billing failure blocks the provider and redirects to another one", () =>
   })
   const pin = readPin("opencode", "ses_1", env)
   expect(pin.blocked[0].providerWide).toBe(true)
-  expect(pin.redirect.to.providerID).toBe("openai")
-  expect(pin.redirect.to.id).toBe("gpt-6.1-sol")
+  // Cross-provider failover goes through the session switch: the host's
+  // resolve hook forbids a provider change, so the candidate is switched
+  // rather than queued for a swap the host would reject with no-route.
+  expect(switches.map((s) => `${s.providerID}/${s.id}`)).toContain("openai/gpt-6.1-sol")
+  expect(pin.redirect).toBe(null)
 })
 
-test("retry ignores 400-class request errors", () => {
+test("retry ignores 400-class request errors", async () => {
   const env = tempEnv()
   const { router } = harness({ env })
-  router.retry({
+  await router.retry({
     sessionID: "ses_1",
     model: { providerID: "deepseek", id: "deepseek-flash", variant: "default" },
     error: { type: "provider.invalid-request", message: "bad request", status: 400 },

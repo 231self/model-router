@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1 — 2026-11-29
+
+### Fixed
+
+- The 0.4.0 content reaches the registry. 0.4.0 was staged but never
+  approved, while compaction 0.3.1 and router 0.6.0 published against
+  `^0.4.0` — leaving their installs unable to resolve shared. 0.4.1 carries
+  the same code and repairs that range.
+
 ## 0.4.0 — 2026-11-26
 
 ### Added

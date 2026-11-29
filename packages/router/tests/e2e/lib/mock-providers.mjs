@@ -1,0 +1,80 @@
+import http from "node:http"
+
+/**
+ * A local OpenAI-compatible provider for failover e2e tests. No credentials,
+ * no network beyond loopback: the host talks to this instead of a paid API.
+ *
+ * `fail` decides per request whether to answer HTTP 500 (a provider failure
+ * the router must route around) or stream a normal completion. Every request
+ * is recorded so a test can assert which provider and model actually received
+ * the primary request — not merely what the plugin queued.
+ */
+export async function startMockProvider({ models, fail = () => false }) {
+  const requests = []
+  let failFn = fail
+
+  const server = http.createServer((req, res) => {
+    const chunks = []
+    req.on("data", (chunk) => chunks.push(chunk))
+    req.on("end", () => {
+      const bodyText = Buffer.concat(chunks).toString("utf8")
+      let body = {}
+      try {
+        body = bodyText ? JSON.parse(bodyText) : {}
+      } catch {
+        body = {}
+      }
+      const model = String(body.model ?? "")
+      const entry = { path: req.url ?? "", model, at: Date.now() }
+      requests.push(entry)
+
+      if (req.url === "/v1/models" || req.url === "/models") {
+        entry.status = 200
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ object: "list", data: models.map((id) => ({ id, object: "model" })) }))
+        return
+      }
+
+      const failure = failFn({ model, body, request: entry })
+      if (failure) {
+        entry.status = failure.status ?? 500
+        res.writeHead(entry.status, { "content-type": "application/json" })
+        res.end(JSON.stringify({ error: { message: failure.message ?? "mock provider error", type: failure.type ?? "server_error" } }))
+        return
+      }
+
+      // A normal streamed completion: one content chunk, then a stop chunk.
+      entry.status = 200
+      res.writeHead(200, {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+        connection: "keep-alive",
+      })
+      const id = `chatcmpl-mock-${requests.length}`
+      const created = Math.floor(Date.now() / 1000)
+      const chunk = (delta, finish) =>
+        `data: ${JSON.stringify({
+          id,
+          object: "chat.completion.chunk",
+          created,
+          model,
+          choices: [{ index: 0, delta, finish_reason: finish }],
+        })}\n\n`
+      res.write(chunk({ role: "assistant", content: "ok" }, null))
+      res.write(chunk({}, "stop"))
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+  })
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const port = server.address().port
+  return {
+    url: `http://127.0.0.1:${port}`,
+    requests,
+    setFail(fn) {
+      failFn = fn
+    },
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  }
+}
