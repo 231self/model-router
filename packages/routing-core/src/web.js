@@ -113,6 +113,17 @@ export async function startWebServer({
   })
 
   async function handle(req, res) {
+    // Three rejections before anything is read: only the loopback origin
+    // itself may talk to this dashboard (DNS rebinding), only GET (no
+    // writes, ever), and no cross-site fetch (a browser on another site
+    // must not drive it). The bind address is the first wall; these are
+    // the door.
+    const origin = `127.0.0.1:${server.address()?.port}`
+    if (req.headers.host !== origin) return sendJson(res, 403, { error: "forbidden" })
+    if (req.headers["sec-fetch-site"] === "cross-site") {
+      return sendJson(res, 403, { error: "forbidden" })
+    }
+    if (req.method !== "GET") return sendJson(res, 405, { error: "method not allowed" })
     const url = new URL(req.url ?? "/", `http://${LOOPBACK}`)
     if (url.pathname.startsWith("/api/")) {
       const payload = await apiPayload(url, data, session, now())
@@ -142,6 +153,9 @@ export async function startWebServer({
     port: bound,
     close: () =>
       new Promise((resolve) => {
+        // Keep-alive sockets would otherwise hold `close` open (and keep
+        // answering) long after `/router web stop` returned.
+        if (typeof server.closeAllConnections === "function") server.closeAllConnections()
         server.close(() => resolve())
       }),
   }

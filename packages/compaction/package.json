@@ -7,12 +7,12 @@
   "author": "231self",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/231self/opencode-router.git",
+    "url": "git+https://github.com/231self/model-router.git",
     "directory": "packages/compaction"
   },
-  "homepage": "https://github.com/231self/opencode-router#readme",
+  "homepage": "https://github.com/231self/model-router#readme",
   "bugs": {
-    "url": "https://github.com/231self/opencode-router/issues"
+    "url": "https://github.com/231self/model-router/issues"
   },
   "exports": {
     ".": "./src/index.js",

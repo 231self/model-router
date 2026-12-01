@@ -74,9 +74,9 @@ jobs:
       - name: Stage unpublished packages for approval (OIDC, provenance attached)
         run: |
           set -euo pipefail
-          # Dependency order: dependents reference shared in their manifests,
-          # so shared must reach the registry first.
-          for dir in packages/shared packages/compaction packages/router; do
+          # Dependency order: dependents reference shared or routing-core in
+          # their manifests, so the foundations must reach the registry first.
+          for dir in packages/shared packages/routing-core packages/compaction packages/router packages/pi-router; do
             name=$(node -p "require('./$dir/package.json').name")
             version=$(node -p "require('./$dir/package.json').version")
             if npm view "$name@$version" version >/dev/null 2>&1; then

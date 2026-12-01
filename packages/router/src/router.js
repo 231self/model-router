@@ -1,11 +1,11 @@
 import { readConfig } from "@231self/opencode-shared/config.js"
-import { Judge, readJudgeNoise } from "./judge.js"
-import { isLoopback, providerBaseURLs, resolvePool } from "./pool.js"
-import { loadPricing } from "./pricing.js"
+import { Judge, readJudgeNoise } from "@231self/routing-core/judge.js"
+import { isLoopback, providerBaseURLs, resolvePool } from "@231self/routing-core/pool.js"
+import { loadPricing } from "@231self/routing-core/pricing.js"
 import fs from "node:fs"
 import path from "node:path"
 
-import { loadQualityScores } from "./quality.js"
+import { loadQualityScores } from "@231self/routing-core/quality.js"
 import {
   appendDecision,
   clearPin,

@@ -30,9 +30,9 @@ import os from "node:os"
 
 import { modelledTurnCost } from "@231self/opencode-shared/cost.js"
 import { DEFAULT_CONFIG, mergeConfig } from "@231self/opencode-shared/config.js"
-import { readJudgeNoise } from "../src/judge.js"
+import { readJudgeNoise } from "@231self/routing-core/judge.js"
 import { readDecisions, readTurns } from "@231self/opencode-shared/state.js"
-import { loadCore } from "../src/wasm.js"
+import { loadCore } from "@231self/routing-core/wasm.js"
 
 const OUTPUT_TOKENS = 800
 const DEFAULT_CACHE_HIT_RATIO = 0.8

@@ -48,12 +48,20 @@ const PACKAGES = [
     allowedRoots: ["package.json", "README.md", "CHANGELOG.md", "LICENSE", "src"],
   },
   {
+    dir: "packages/routing-core",
+    allowedRoots: ["package.json", "README.md", "CHANGELOG.md", "LICENSE", "src", "dist", "web"],
+  },
+  {
     dir: "packages/compaction",
     allowedRoots: ["package.json", "README.md", "CHANGELOG.md", "LICENSE", "src", "dist"],
   },
   {
     dir: "packages/router",
-    allowedRoots: ["package.json", "README.md", "CHANGELOG.md", "LICENSE", "config.example.json", "src", "bin", "dist", "web"],
+    allowedRoots: ["package.json", "README.md", "CHANGELOG.md", "LICENSE", "config.example.json", "src", "bin"],
+  },
+  {
+    dir: "packages/pi-router",
+    allowedRoots: ["package.json", "README.md", "CHANGELOG.md", "LICENSE", "src"],
   },
 ]
 
@@ -161,7 +169,33 @@ function scanTarball(pkg) {
       findings.push({ ...finding, file: relative })
     }
   }
-  return { findings, offenders }
+  return { findings, offenders, missing: missingTargets(packed) }
+}
+
+/**
+ * The allowlist above catches excess files; this catches the opposite
+ * failure — an `exports`, `bin`, or `pi.extensions` target that exists in
+ * the workspace but not in `files`, which breaks only for people who
+ * install from npm. Workspace tests cannot see that gap: the file is right
+ * there on disk.
+ */
+function missingTargets(packed) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(packed, "package.json"), "utf8"))
+  const targets = []
+  const collect = (value) => {
+    if (typeof value === "string") {
+      // Literal paths only: a `*` pattern cannot be checked with existsSync.
+      if (value.startsWith("./") && !value.includes("*")) targets.push(value)
+    } else if (value && typeof value === "object") {
+      for (const child of Object.values(value)) collect(child)
+    }
+  }
+  collect(manifest.exports)
+  collect(manifest.bin)
+  collect(manifest.pi?.extensions)
+  return [...new Set(targets)].filter(
+    (target) => !fs.existsSync(path.join(packed, target.slice(2))),
+  )
 }
 
 function main() {
@@ -183,12 +217,16 @@ function main() {
   )
 
   for (const pkg of PACKAGES) {
-    const { findings, offenders } = scanTarball(pkg)
+    const { findings, offenders, missing } = scanTarball(pkg)
     report(
       `${pkg.dir}: no secrets in the published tarball`,
       findings.map((f) => `${f.file}: ${f.label} (${f.sample})`),
     )
     report(`${pkg.dir}: no unexpected files in the tarball`, offenders)
+    report(
+      `${pkg.dir}: every export exists in the tarball`,
+      missing.map((target) => `missing: ${target}`),
+    )
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, pkg.dir, "package.json"), "utf8"))
     report(
       `${pkg.dir}: no external npm dependencies`,

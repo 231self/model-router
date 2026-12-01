@@ -20,7 +20,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { mergeConfig } from "../../src/config.js"
+import { mergeConfig } from "@231self/opencode-shared/config.js"
 import { BASE_CONFIG, FLASH, SCENARIOS } from "./scenarios.mjs"
 import {
   buildArgs,

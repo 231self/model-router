@@ -42,6 +42,38 @@ function pickTurn(turn) {
   }
 }
 
+/**
+ * The judge outcome as one label. Pi stores a string (`fresh`, `failed`,
+ * …); an OpenCode record carries the core's `{used, cached}` object. An
+ * unasked judge reads as the empty string, never as a guess.
+ */
+function judgeLabel(judge) {
+  if (typeof judge === "string") return judge.slice(0, 40)
+  if (judge && typeof judge === "object") {
+    if (judge.outcome) return String(judge.outcome).slice(0, 40)
+    if (judge.used) return "used"
+    if (judge.cached) return "cached"
+  }
+  return ""
+}
+
+/** The candidate ranking, projected to labels and numbers only. */
+function pickCandidates(list) {
+  return (Array.isArray(list) ? list : [])
+    .slice(0, 10)
+    .map((item) => {
+      const model =
+        typeof item?.model === "string" && item.model
+          ? item.model.slice(0, 120)
+          : item?.providerID
+            ? `${item.providerID}/${item.id ?? item.modelID ?? ""}`.slice(0, 120)
+            : ""
+      const score = Number(item?.score)
+      return { model, score: Number.isFinite(score) ? score : null }
+    })
+    .filter((item) => item.model && !item.model.endsWith("/"))
+}
+
 /** The fields one decision may contribute to any response. */
 function pickDecision(decision) {
   return {
@@ -56,6 +88,11 @@ function pickDecision(decision) {
     complexity: Number(decision?.complexity) || 0,
     applied: String(decision?.applied ?? ""),
     error: String(decision?.error ?? "").slice(0, 200),
+    judge: judgeLabel(decision?.judge),
+    judgeMs: Number(decision?.judgeMs ?? decision?.judge?.ms) || 0,
+    routeMs: Number(decision?.routeMs ?? decision?.timing?.routeMs) || 0,
+    estimatedInput: Number(decision?.estimatedInput) || null,
+    candidates: pickCandidates(decision?.candidates ?? decision?.top),
   }
 }
 

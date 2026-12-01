@@ -9,7 +9,7 @@ one-line question doesn't cost frontier tokens, and a hard refactor doesn't run 
 a model that will fail it.
 
 [![npm](https://img.shields.io/npm/v/@231self/opencode-router?color=3b82f6&label=npm)](https://www.npmjs.com/package/@231self/opencode-router)
-[![ci](https://github.com/231self/opencode-router/actions/workflows/ci.yml/badge.svg)](https://github.com/231self/opencode-router/actions/workflows/ci.yml)
+[![ci](https://github.com/231self/model-router/actions/workflows/ci.yml/badge.svg)](https://github.com/231self/model-router/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-Apache--2.0-22c55e)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A522-111827)](https://nodejs.org)
 
@@ -20,7 +20,7 @@ a model that will fail it.
 > context optimiser moved to
 > [`@231self/opencode-compaction`](https://www.npmjs.com/package/@231self/opencode-compaction)
 > (install both for pruning). Design of record:
-> [`docs/specs/2026-11-15-opencode-omlx-router-design.md`](https://github.com/231self/opencode-router/blob/main/docs/specs/2026-11-15-opencode-omlx-router-design.md).
+> [`docs/specs/2026-11-15-opencode-omlx-router-design.md`](https://github.com/231self/model-router/blob/main/docs/specs/2026-11-15-opencode-omlx-router-design.md).
 
 ## Local dashboard
 
@@ -34,7 +34,7 @@ The server binds loopback only and every response is an allow-list
 projection — counts, sizes, prices, and labels, never prompt text or tool
 output. `/router web stop` closes it.
 
-![The local dashboard: plan burn, spend by model with unit prices, and consumption bars](https://raw.githubusercontent.com/231self/opencode-router/main/docs/assets/dashboard.png)
+![The local dashboard: plan burn, spend by model with unit prices, and consumption bars](https://raw.githubusercontent.com/231self/model-router/main/docs/assets/dashboard.png)
 
 ## Why
 
@@ -76,15 +76,15 @@ turn picked its model, and `/router debug` prints the diagnostic bundle.
 
 ## Documentation
 
-- [Architecture](https://github.com/231self/opencode-router/blob/main/docs/architecture.md) — adapter, WASM core, turn flow, subagents, pinning, optimiser.
-- [WASM protocol](https://github.com/231self/opencode-router/blob/main/docs/protocol.md) — ABI, request/response JSON, need-judge flow, optimiser plans.
-- [Configuration reference](https://github.com/231self/opencode-router/blob/main/docs/configuration.md) — every key, defaults, examples.
-- [Troubleshooting](https://github.com/231self/opencode-router/blob/main/docs/troubleshooting.md) — symptoms, evidence, reset.
-- [Building and releasing](https://github.com/231self/opencode-router/blob/main/docs/releasing.md) — build, pack, publish, tag, consumer install.
-- [Benchmarks](https://github.com/231self/opencode-router/tree/main/docs/benchmarks) — routing/cost suites and the live quality eval.
-- [Design spec](https://github.com/231self/opencode-router/blob/main/docs/specs/2026-11-15-opencode-omlx-router-design.md) and
-  [implementation plan](https://github.com/231self/opencode-router/blob/main/docs/plans/2026-11-15-implementation.md).
-- [Development notes](https://github.com/231self/opencode-router/blob/main/docs/development.md) — probe results, verification, limits.
+- [Architecture](https://github.com/231self/model-router/blob/main/docs/architecture.md) — adapter, WASM core, turn flow, subagents, pinning, optimiser.
+- [WASM protocol](https://github.com/231self/model-router/blob/main/docs/protocol.md) — ABI, request/response JSON, need-judge flow, optimiser plans.
+- [Configuration reference](https://github.com/231self/model-router/blob/main/docs/configuration.md) — every key, defaults, examples.
+- [Troubleshooting](https://github.com/231self/model-router/blob/main/docs/troubleshooting.md) — symptoms, evidence, reset.
+- [Building and releasing](https://github.com/231self/model-router/blob/main/docs/releasing.md) — build, pack, publish, tag, consumer install.
+- [Benchmarks](https://github.com/231self/model-router/tree/main/docs/benchmarks) — routing/cost suites and the live quality eval.
+- [Design spec](https://github.com/231self/model-router/blob/main/docs/specs/2026-11-15-opencode-omlx-router-design.md) and
+  [implementation plan](https://github.com/231self/model-router/blob/main/docs/plans/2026-11-15-implementation.md).
+- [Development notes](https://github.com/231self/model-router/blob/main/docs/development.md) — probe results, verification, limits.
 
 ## Requirements
 
@@ -101,7 +101,7 @@ requires Rust with the `wasm32-unknown-unknown` target.
 
 ## Install
 
-Release/build details: [docs/releasing.md](https://github.com/231self/opencode-router/blob/main/docs/releasing.md).
+Release/build details: [docs/releasing.md](https://github.com/231self/model-router/blob/main/docs/releasing.md).
 
 ### OpenCode V2
 
@@ -134,8 +134,8 @@ kilo plugin @231self/opencode-router
 ### From a checkout (development)
 
 ```sh
-git clone https://github.com/231self/opencode-router
-cd opencode-router
+git clone https://github.com/231self/model-router
+cd model-router
 bun install
 bun run build:wasm       # needs Rust with wasm32-unknown-unknown
 ```
@@ -144,12 +144,12 @@ Then point the host at the checkout:
 
 ```jsonc
 // OpenCode
-{ "plugins": ["/absolute/path/to/opencode-router"] }
+{ "plugins": ["/absolute/path/to/model-router"] }
 ```
 
 ```jsonc
 // Kilo
-{ "plugin": ["/absolute/path/to/opencode-router/src/index.js"] }
+{ "plugin": ["/absolute/path/to/model-router/src/index.js"] }
 ```
 
 Kilo applies a decision at the next request boundary; see
@@ -354,7 +354,7 @@ and `failover.enabled: false` restores plain host behaviour.
 
 ### Context optimiser
 
-Shipped by [`@231self/opencode-compaction`](https://github.com/231self/opencode-router/tree/main/packages/compaction) — install it
+Shipped by [`@231self/opencode-compaction`](https://github.com/231self/model-router/tree/main/packages/compaction) — install it
 alongside the router to get pruning.
 
 When the assembled request fits, **nothing is changed** — cache-safe by
@@ -695,9 +695,9 @@ and deterministic turns skip it — and fresh calls average 1.26 s (p95 1.52 s)
 on a local Qwen3-4B.
 
 Full method and caveats:
-[short session](https://github.com/231self/opencode-router/blob/main/docs/benchmarks/2026-11-17-routing.md) ·
-[long session](https://github.com/231self/opencode-router/blob/main/docs/benchmarks/2026-11-17-routing-long.md) ·
-[live quality eval](https://github.com/231self/opencode-router/blob/main/docs/benchmarks/2026-11-17-quality.md).
+[short session](https://github.com/231self/model-router/blob/main/docs/benchmarks/2026-11-17-routing.md) ·
+[long session](https://github.com/231self/model-router/blob/main/docs/benchmarks/2026-11-17-routing-long.md) ·
+[live quality eval](https://github.com/231self/model-router/blob/main/docs/benchmarks/2026-11-17-quality.md).
 
 The live eval runs eight small coding tasks through fixed models with
 deterministic checks. All three models pass 8/8; the suite is at its ceiling, so
@@ -951,7 +951,8 @@ its output in a bug report. It contains no prompt text and no credentials.
 The plugin ships source and one wasm binary into a user's editor, so the
 boundaries are explicit and checked:
 
-- **The core cannot reach the host.** `dist/core.wasm` has zero imports — no
+- **The core cannot reach the host.** The routing core
+  (`packages/routing-core/dist/core.wasm`) has zero imports — no
   filesystem, network, or clock — and `unsafe` is denied everywhere except the
   C ABI boundary in `core/src/lib.rs`.
 - **Resources are bounded.** Memory is capped at 16 MiB (a runaway allocation
@@ -994,8 +995,8 @@ The repository uses [jj](https://github.com/jj-vcs/jj) on top of git
 Layout:
 
 ```text
-core/            Rust decision engine (no I/O), compiled to dist/core.wasm
-src/             plain-JS host adapters, judge client, state, commands
+core/            Rust decision engine (no I/O); the built binary ships in @231self/routing-core
+src/             plain-JS host adapters, state, commands (engine code lives in packages/routing-core)
 src/tui.js       OpenCode TUI /router command + palette (plain JS)
 bin/             CLI (opencode-model-router, alias omlx-router)
 tests/           Bun tests and fixtures

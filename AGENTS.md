@@ -4,16 +4,25 @@ Guidance for agents working in this repository.
 
 ## What this is
 
-`opencode-router` monorepo: OpenCode V2 / Kilo plugins for per-turn model
-routing and context management. Three publishable packages in one workspace:
+`model-router` monorepo: OpenCode V2 / Kilo plugins for per-turn model
+routing and context management. Five publishable packages in one workspace:
 
 - `packages/shared` → `@231self/opencode-shared` — pricing/measurement
   (`cost.js`, `tokens.js`), host adapters (`config.js`, `state.js`), the Kilo
   shim, model-ref semantics. Zero dependencies; both plugins import it.
+- `packages/routing-core` → `@231self/routing-core` — the host-neutral
+  engine both adapters share: the WASM loader and `dist/core.wasm`, the
+  judge client, the pricing/quality pipelines, pool resolution, and the
+  local dashboard server. Depends only on shared; no host hooks, TUI, or
+  CLI.
 - `packages/compaction` → `@231self/opencode-compaction` — the context
   optimiser plugin and its WASM core (`optimise`).
-- `packages/router` → `@231self/opencode-router` — the model-selection plugin
-  (small oMLX-served judge), CLI, and its WASM core (`route`).
+- `packages/router` → `@231self/opencode-router` — the OpenCode/Kilo
+  model-selection plugin (small oMLX-served judge) and CLI; the decision
+  core it runs ships in `@231self/routing-core`.
+- `packages/pi-router` → `@231self/pi-model-router` — the Pi extension
+  (`router/auto`): hot-reloaded config, pool editing commands, turn
+  telemetry, and the dashboard, all over the routing core.
 
 ## Hard rules
 
@@ -51,6 +60,7 @@ bun run test:rust      # cargo test in both crates
 bun run check          # fmt + clippy + tests + two wasm size gates + security gate
 bun run security       # secret scan of the tree and every published tarball
 bun run test:e2e:failover  # real V2 host + two local mock providers; no keys, no paid calls
+bun run test:e2e:pi        # real Pi + the extension against loopback mocks; no keys, no paid calls
 ```
 
 Live-only checks (need oMLX and provider keys): `bun run test:e2e`,
@@ -86,7 +96,8 @@ Publishing happens from CI on a GitHub Release, over npm trusted publishing
    section, `src/version.js`, and `core/Cargo.toml` + `core/Cargo.lock` for
    the WASM packages. Router only: `tests/status.test.js` and the README
    status line. Packages version independently; the release tag tracks the
-   router's version.
+   router's version. `packages/routing-core` and `packages/pi-router` need
+   no `src/version.js` (the engine exposes the ABI, not a display version).
 2. `bun run check`, commit, push `main`, and wait for `ci` and `security` to
    pass.
 3. `jj tag set vX.Y.Z -r main` and `jj git push --tag vX.Y.Z`.
@@ -98,9 +109,12 @@ Publishing happens from CI on a GitHub Release, over npm trusted publishing
    it; nothing reaches the registry yet.
 5. Approve the staged versions with 2FA: `npm stage list`, then
    `npm stage approve <stage-id>` (or npmjs.com → Staged Packages → Approve)
-   — **`@231self/opencode-shared` first**, then its dependents. The first
+   — **`@231self/opencode-shared` and `@231self/routing-core` first** (the
+   foundations), then their dependents (`router`, `pi-router`). The first
    publish after creating a trusted-publisher config must be approved within 2
-   days or the config expires; re-create it if that happens.
+   days or the config expires; re-create it if that happens. Each newly
+   published package name needs its own trusted-publisher config before its
+   first stage.
 
 The full runbook, including verification and rollback, is
 `docs/releasing.md`.

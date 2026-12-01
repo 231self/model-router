@@ -45,8 +45,11 @@ test("status reflects pins and the latest decision", () => {
 
 test("formatStatus always shows the essentials", () => {
   const { env } = tempEnv()
+  const { version } = JSON.parse(
+    fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+  )
   const text = formatStatus(buildStatus({ host: "opencode", env, core: { abi: 1 } }))
-  expect(text).toContain("opencode-router 0.7.3")
+  expect(text).toContain(`opencode-router ${version}`)
   expect(text).toContain("policy cost")
   expect(text).toMatch(/core\s+ABI 1/)
   expect(text).toMatch(/decision\s+none/)

@@ -4,7 +4,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { writePricingCache } from "../src/pricing.js"
+import { writePricingCache } from "@231self/routing-core/pricing.js"
 import { ABI_VERSION, VERSION } from "../src/version.js"
 
 const bin = path.resolve(import.meta.dir, "../bin/omlx-router.mjs")

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.4 — 2026-12-09
+
+### Changed
+
+- The host-neutral engine moved to `@231self/routing-core`: the judge,
+  WASM loader (with `dist/core.wasm`), pricing and quality pipelines,
+  pool resolution, the dashboard server with its `web/` assets, and the
+  duration/path/timing formatters. Imports and the package's `files`
+  follow; behaviour is unchanged. The compiled core now ships in the
+  engine package (`packages/routing-core/dist/core.wasm`).
+
 ## 0.7.3 — 2026-12-02
 
 ### Fixed

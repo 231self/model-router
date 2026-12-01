@@ -364,3 +364,30 @@ Favorites with a local model force-added:
   "quality": { "overrides": { "omlx/Qwen3.8-27B-MLX-4bit": 0.72 } }
 }
 ```
+
+## Pi
+
+The Pi prototype (`packages/pi-router`) reads the same keys from
+`~/.pi/agent/pi-router.json` (or `$PI_CODING_AGENT_DIR/pi-router.json`),
+merged over these defaults. Differences worth knowing:
+
+- `pool.source` defaults to `list` — Pi has no host favorites file — and
+  the legacy `models` key (plus `settings.*`) lifts onto this shape, so an
+  existing `pi-router.json` keeps working unchanged.
+- The file hot-reloads: it is re-read whenever the router routes or a
+  `/router` command runs, so edits apply on the next turn. Only
+  `thinkingLevels` is read at extension load.
+- `billing` is read but there is no plan wizard; write the record
+  directly. `telemetry.enabled` gates the Pi turn log as it does the
+  OpenCode one. `compaction`, `optimiser`, `subagents`, `failover`, and
+  the judge's `provision` block are OpenCode-side keys and have no effect
+  in Pi; `web.port` does apply — it is the same dashboard server.
+- Of the environment overrides above, `OMLX_ROUTER_STATE` and the
+  pricing/quality cache paths apply (the Pi turn log lives at
+  `$OMLX_ROUTER_STATE/pi/turns.jsonl`); `OMLX_ROUTER_CONFIG` does not —
+  Pi's config path is fixed to the agent directory.
+
+`/router status` in Pi shows the effective config and warns about
+anything the router cannot use; see
+[`packages/pi-router/README.md`](../packages/pi-router/README.md) for the
+command set.

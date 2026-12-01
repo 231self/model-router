@@ -2,11 +2,11 @@ import { readConfig } from "@231self/opencode-shared/config.js"
 import { createKiloContext } from "@231self/opencode-shared/kilo.js"
 import { VERSION } from "./version.js"
 import { Router } from "./router.js"
-import { refreshPricingIfStale } from "./pricing.js"
-import { refreshQualityIfStale } from "./quality.js"
+import { refreshPricingIfStale } from "@231self/routing-core/pricing.js"
+import { refreshQualityIfStale } from "@231self/routing-core/quality.js"
 import { TELEMETRY_EVENTS, Telemetry } from "./telemetry.js"
-import { stopDashboard } from "./web.js"
-import { loadCore } from "./wasm.js"
+import { stopDashboard } from "@231self/routing-core/web.js"
+import { loadCore } from "@231self/routing-core/wasm.js"
 
 /**
  * One default export for both hosts:

@@ -30,7 +30,7 @@ One precedence for both plugins, in `packages/shared/src/cost-resolution.js`:
 | Rank | Source | Trust |
 |---|---|---|
 | 1 | Your plan's rate for the model (shadow price) | Your own bill. May veto an action that does not pay. |
-| 2 | Public price list (models.dev, LiteLLM) — `packages/shared/src/price-table.js` reads what `packages/router/src/pricing.js` fetches | A published rate. Outranks the host. |
+| 2 | Public price list (models.dev, LiteLLM) — `packages/shared/src/price-table.js` reads what `packages/routing-core/src/pricing.js` fetches | A published rate. Outranks the host. |
 | 3 | The host catalog (OpenCode's own price for the model) | Fallback. The host's opinion, not always right. |
 | 4 | A sibling entry in the host catalog for the same model | Projection only. May inform, never vetoes. |
 | 5 | Nothing | Unknown. Not guessed. |

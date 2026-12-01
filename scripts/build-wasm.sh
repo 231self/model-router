@@ -3,8 +3,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # One entry per crate: "<manifest-dir> <package-dist-dir> <crate-wasm-name>".
+# The router crate predates the engine split; its built core ships with
+# @231self/routing-core, which both host adapters depend on.
 CRATES=(
-  "packages/router/core packages/router/dist omlx_router_core"
+  "packages/router/core packages/routing-core/dist omlx_router_core"
   "packages/compaction/core packages/compaction/dist omlx_compaction_core"
 )
 

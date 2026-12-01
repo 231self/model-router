@@ -6,8 +6,8 @@ import path from "node:path"
 import tui from "../src/tui.js"
 import { resolveBillings } from "@231self/opencode-shared/plan.js"
 import { readConfig, saveConfig } from "@231self/opencode-shared/config.js"
-import { writeQualityCache } from "../src/quality.js"
-import { writePricingCache } from "../src/pricing.js"
+import { writeQualityCache } from "@231self/routing-core/quality.js"
+import { writePricingCache } from "@231self/routing-core/pricing.js"
 import { appendDecision, appendTurn, listPins, sessionHash, writePin } from "@231self/opencode-shared/state.js"
 
 function environment() {

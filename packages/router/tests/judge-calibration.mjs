@@ -14,8 +14,8 @@
  */
 
 import { DEFAULT_CONFIG, mergeConfig } from "@231self/opencode-shared/config.js"
-import { Judge, gapSpread, judgeNoisePath, verdictNoiseBand, writeJudgeNoise } from "../src/judge.js"
-import { loadCore } from "../src/wasm.js"
+import { Judge, gapSpread, judgeNoisePath, verdictNoiseBand, writeJudgeNoise } from "@231self/routing-core/judge.js"
+import { loadCore } from "@231self/routing-core/wasm.js"
 import { FLASH, PRO } from "./e2e/scenarios.mjs"
 
 function parseArgs(argv) {

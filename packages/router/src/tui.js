@@ -4,7 +4,7 @@ import { spawn } from "node:child_process"
 import { facts, join, note, plural, prose, section } from "@231self/opencode-shared/format.js"
 import { planLabel, resolveBillings, withPlan } from "@231self/opencode-shared/plan.js"
 import { dialogAdapter, runPlanWizard } from "@231self/opencode-shared/plan-wizard.js"
-import { Judge } from "./judge.js"
+import { Judge } from "@231self/routing-core/judge.js"
 import {
   Provisioner,
   confirmThenPull,
@@ -13,9 +13,9 @@ import {
   judgeAvailability,
   provisionHint,
 } from "./provision.js"
-import { readHostModelState, resolvePool } from "./pool.js"
-import { loadPricing, refreshPricing } from "./pricing.js"
-import { dashboardServer, startDashboard, stopDashboard } from "./web.js"
+import { readHostModelState, resolvePool } from "@231self/routing-core/pool.js"
+import { loadPricing, refreshPricing } from "@231self/routing-core/pricing.js"
+import { dashboardServer, startDashboard, stopDashboard } from "@231self/routing-core/web.js"
 import {
   loadQualityScores,
   qualityCacheAgeMs,
@@ -23,7 +23,7 @@ import {
   readQualityCache,
   refreshQuality,
   qualitySource,
-} from "./quality.js"
+} from "@231self/routing-core/quality.js"
 import {
   clearPin,
   clearPins,

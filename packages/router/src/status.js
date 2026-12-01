@@ -1,5 +1,3 @@
-import os from "node:os"
-
 import { readConfig } from "@231self/opencode-shared/config.js"
 import { facts, join, plural, section } from "@231self/opencode-shared/format.js"
 import {
@@ -10,7 +8,12 @@ import {
   readTurns,
   summariseTurns,
 } from "@231self/opencode-shared/state.js"
+import { formatMilliseconds, formatTiming, shortPath } from "@231self/routing-core/format.js"
 import { VERSION } from "./version.js"
+
+// Re-exported so the TUI, CLI, and debug view keep importing these from
+// one place; they live with the engine because Pi's commands share them.
+export { formatMilliseconds, formatTiming, shortPath }
 
 /**
  * Snapshot of router state for the TUI and CLI.
@@ -69,18 +72,6 @@ export function buildStatus({ host = "opencode", env = process.env, core = null 
   }
 }
 
-export function formatMilliseconds(value) {
-  const milliseconds = Number(value) || 0
-  if (milliseconds >= 1000) return `${(milliseconds / 1000).toFixed(1)}s`
-  return `${Math.round(milliseconds)}ms`
-}
-
-export function shortPath(value) {
-  const text = String(value ?? "")
-  const home = os.homedir()
-  return home && text.startsWith(home) ? `~${text.slice(home.length)}` : text
-}
-
 function shortHost(value) {
   try {
     return new URL(String(value)).host
@@ -129,18 +120,6 @@ export function formatTuiStatus(status) {
   blocks.push(facts([["config", shortPath(status.configPath)]]))
   if (status.error) blocks.push(facts([["warning", status.error]]))
   return join(...blocks)
-}
-
-export function formatTiming(summary) {
-  if (!summary?.count) return null
-  const share = (value) => `${Math.round((Number(value) || 0) * 100)}%`
-  const average = summary.averages
-  return section("timing", [
-    ["local judge", `${formatMilliseconds(average.judgeMs)} (${share(summary.shares.judge)})`],
-    ["remote model", `${formatMilliseconds(average.modelMs)} (${share(summary.shares.model)})`],
-    ["tools/other", `${formatMilliseconds(average.toolMs)} (${share(summary.shares.tools)})`],
-    ["turn", `${formatMilliseconds(average.turnMs)} (last ${summary.count})`],
-  ]).join("\n")
 }
 
 function modelLabel(model) {

@@ -12,13 +12,29 @@
         "@231self/opencode-shared": "^0.4.4",
       },
     },
+    "packages/pi-router": {
+      "name": "@231self/pi-model-router",
+      "version": "0.1.0",
+      "dependencies": {
+        "@231self/opencode-shared": "^0.4.4",
+        "@231self/routing-core": "^0.1.0",
+      },
+    },
     "packages/router": {
       "name": "@231self/opencode-router",
-      "version": "0.7.3",
+      "version": "0.7.4",
       "bin": {
         "opencode-model-router": "bin/omlx-router.mjs",
         "omlx-router": "bin/omlx-router.mjs",
       },
+      "dependencies": {
+        "@231self/opencode-shared": "^0.4.4",
+        "@231self/routing-core": "^0.1.0",
+      },
+    },
+    "packages/routing-core": {
+      "name": "@231self/routing-core",
+      "version": "0.1.0",
       "dependencies": {
         "@231self/opencode-shared": "^0.4.4",
       },
@@ -34,5 +50,9 @@
     "@231self/opencode-router": ["@231self/opencode-router@workspace:packages/router"],
 
     "@231self/opencode-shared": ["@231self/opencode-shared@workspace:packages/shared"],
+
+    "@231self/pi-model-router": ["@231self/pi-model-router@workspace:packages/pi-router"],
+
+    "@231self/routing-core": ["@231self/routing-core@workspace:packages/routing-core"],
   }
 }

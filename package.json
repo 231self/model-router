@@ -1,5 +1,5 @@
 {
-  "name": "opencode-router-workspace",
+  "name": "model-router-workspace",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -25,6 +25,7 @@
     "bench": "bun packages/router/tests/benchmark.mjs",
     "bench:long": "bun packages/router/tests/benchmark.mjs --long",
     "quality:eval": "bun packages/router/tests/quality-eval.mjs",
-    "test:e2e:failover": "bun packages/router/tests/e2e/failover.mjs"
+    "test:e2e:failover": "bun packages/router/tests/e2e/failover.mjs",
+    "test:e2e:pi": "bun packages/pi-router/tests/e2e/pi-routing.mjs"
   }
 }

@@ -323,5 +323,5 @@ bun test packages/compaction/tests    # offline suite (judge mocked)
 bun run test:rust                     # the optimise core
 ```
 
-Part of the [opencode-router](https://github.com/231self/opencode-router)
+Part of the [model-router](https://github.com/231self/model-router)
 monorepo. Apache-2.0.

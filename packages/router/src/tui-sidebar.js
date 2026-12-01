@@ -2,7 +2,7 @@ import { readConfig } from "@231self/opencode-shared/config.js"
 import { registerSidebarBlock, sidebarSkipNotice } from "@231self/opencode-shared/sidebar.js"
 import { readDecisions, readPin, sessionHash } from "@231self/opencode-shared/state.js"
 
-import { readQualityCache } from "./quality.js"
+import { readQualityCache } from "@231self/routing-core/quality.js"
 
 const HOST = "opencode"
 

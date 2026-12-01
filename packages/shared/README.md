@@ -86,5 +86,5 @@ and `@231self/opencode-compaction`. Plain ESM, no npm dependencies.
   model-reference equality, `kilo.js` is the Kilo host shim, and `format.js`
   is the labelled popup layout shared by the router TUI, the CLI, and Kilo.
 
-Part of the [opencode-router](https://github.com/231self/opencode-router)
+Part of the [model-router](https://github.com/231self/model-router)
 monorepo. Apache-2.0.

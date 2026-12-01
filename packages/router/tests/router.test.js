@@ -4,7 +4,7 @@ import os from "node:os"
 import path from "node:path"
 
 import { readConfig, saveConfig } from "@231self/opencode-shared/config.js"
-import { writeJudgeNoise } from "../src/judge.js"
+import { writeJudgeNoise } from "@231self/routing-core/judge.js"
 import {
   guardCeiling,
   guardsPath,

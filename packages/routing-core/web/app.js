@@ -525,10 +525,22 @@
       add("source", [d.source, d.stage].filter(Boolean).join(" · ") || "—")
       add("policy", d.policy || "—")
       add("complexity", d.complexity ? String(d.complexity) : "—")
+      if (d.judge) add("judge", d.judgeMs ? `${d.judge} · ${d.judgeMs} ms` : d.judge)
+      if (d.routeMs) add("route", `${d.routeMs} ms`)
+      if (d.estimatedInput != null) add("est. input", `${short(d.estimatedInput)} tokens`)
       if (d.applied) add("applied", d.applied)
       if (d.error) add("error", d.error)
       add("session", d.session || "—")
       box.append(grid)
+      if (d.candidates && d.candidates.length) {
+        const scores = el("div", "detail-scores")
+        for (const candidate of d.candidates) {
+          scores.append(
+            el("span", null, `${candidate.model} ${candidate.score ?? "?"}`),
+          )
+        }
+        box.append(el("p", "muted", "candidate scores"), scores)
+      }
       return box
     },
     columns: [

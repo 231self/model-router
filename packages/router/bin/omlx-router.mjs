@@ -2,7 +2,7 @@
 import { createInterface } from "node:readline/promises"
 
 import { configPath, getConfigValue, readConfig, saveConfig, setConfigValue } from "@231self/opencode-shared/config.js"
-import { Judge } from "../src/judge.js"
+import { Judge } from "@231self/routing-core/judge.js"
 import {
   Provisioner,
   confirmThenPull,
@@ -11,19 +11,19 @@ import {
   judgeAvailability,
   provisionHint,
 } from "../src/provision.js"
-import { readHostModelState } from "../src/pool.js"
-import { loadPricing, priceForModel, pricingCachePath, refreshPricing } from "../src/pricing.js"
+import { readHostModelState } from "@231self/routing-core/pool.js"
+import { loadPricing, priceForModel, pricingCachePath, refreshPricing } from "@231self/routing-core/pricing.js"
 import {
   qualityCacheAgeMs,
   qualityCachePath,
   qualitySource,
   readQualityCache,
   refreshQuality,
-} from "../src/quality.js"
+} from "@231self/routing-core/quality.js"
 import { buildStatus, formatMilliseconds, formatStatus, formatTiming } from "../src/status.js"
 import { clearPins, listPins, readDecisions, readTurns, summariseTurns } from "@231self/opencode-shared/state.js"
 import { ABI_VERSION, VERSION } from "../src/version.js"
-import { loadCore } from "../src/wasm.js"
+import { loadCore } from "@231self/routing-core/wasm.js"
 import { collectDebug, formatDebug } from "../src/debug.js"
 
 const argv = process.argv.slice(2)

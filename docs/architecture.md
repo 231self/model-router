@@ -1,11 +1,11 @@
 # Architecture
 
-The monorepo has three layers across three packages:
+The monorepo has three layers across five packages:
 
 ```text
-host (OpenCode V2 / Kilo, Bun)
-└── plain-JS adapters (packages/*/src/)
-    ├── packages/router/dist/core.wasm       Rust routing engine (pure, no I/O)
+host (OpenCode V2 / Kilo, Bun)          host (Pi)
+└── plain-JS adapters (packages/*/src/) ├── packages/pi-router/src (router/auto)
+    ├── packages/routing-core/dist/core.wasm  Rust routing engine (pure, no I/O)
     ├── packages/compaction/dist/core.wasm   Rust context-optimiser engine (pure, no I/O)
     ├── oMLX HTTP judge                      adapter-side fetch with timeout + cache
     └── files                                config, pins, decision log (packages/shared)
@@ -17,9 +17,11 @@ host (OpenCode V2 / Kilo, Bun)
 |---|---|
 | `packages/router/src/index.js` | V2 `setup` + V1 `server`; loads the core, registers routing hooks |
 | `packages/router/src/router.js` | Turn orchestration: host state → core → judge → switchModel/pin/log |
-| `packages/router/src/pool.js` | Favorites/list/available resolution and filters |
-| `packages/router/src/pricing.js` / `quality.js` | Public price and quality tables: fetch, cache, lookup |
-| `packages/router/src/judge.js` | oMLX model discovery, verdict call, LRU cache, probe |
+| `packages/routing-core/src/pool.js` | Favorites/list/available resolution and filters |
+| `packages/routing-core/src/pricing.js` / `quality.js` | Public price and quality tables: fetch, cache, lookup |
+| `packages/routing-core/src/judge.js` | oMLX model discovery, verdict call, LRU cache, probe |
+| `packages/routing-core/src/web.js` / `web-data.js` | Local dashboard server and its allow-list JSON builders |
+| `packages/pi-router/src/index.js` | Pi `router/auto`: hot config, pool, judge wiring, turn telemetry |
 | `packages/router/src/telemetry.js` | Host event subscription → per-turn timing, tokens, cost |
 | `packages/router/src/tui.js` | OpenCode TUI `/router` command (no server commands) |
 | `packages/router/bin/omlx-router.mjs` | CLI (`opencode-model-router`) for headless/Kilo/Desktop |

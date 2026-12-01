@@ -17,13 +17,15 @@ rustup target add wasm32-unknown-unknown
 
 ## Layout
 
-Three publishable packages in one workspace:
+Five publishable packages in one workspace:
 
 | Package | Contents |
 |---|---|
 | `packages/shared` → `@231self/opencode-shared` | Pricing/measurement (`cost.js`, `tokens.js`), host adapters (`config.js`, `state.js`), Kilo shim, model-ref semantics. No dependencies. |
+| `packages/routing-core` → `@231self/routing-core` | Host-neutral engine: WASM loader + `dist/core.wasm` (`route` ABI), judge client, pricing/quality pipelines, pool resolution, dashboard server + `web/`. Depends on shared. |
 | `packages/compaction` → `@231self/opencode-compaction` | Context optimiser plugin + its WASM core (`optimise` ABI). Depends on shared. |
-| `packages/router` → `@231self/opencode-router` | Model-selection plugin + CLI + its WASM core (`route` ABI). Depends on shared. |
+| `packages/router` → `@231self/opencode-router` | OpenCode/Kilo model-selection plugin + CLI. Depends on shared and routing-core. |
+| `packages/pi-router` → `@231self/pi-model-router` | The Pi extension (`router/auto`): commands, turn telemetry, dashboard. Depends on shared and routing-core — never on the OpenCode plugin. |
 
 ## Build
 
@@ -37,7 +39,8 @@ bun run check               # fmt + clippy -D warnings + both suites + two size 
 
 Artifacts per WASM package: `dist/core.wasm` (committed for git installs and
 included in npm packs by `prepack`), `src/` (plain ESM, no build step). The
-router package additionally ships `bin/omlx-router.mjs` (CLI
+engine package (`routing-core`) also ships the dashboard's `web/` assets.
+The router package additionally ships `bin/omlx-router.mjs` (CLI
 `opencode-model-router`, alias `omlx-router`) and `config.example.json`.
 
 `npm pack --dry-run` in each package must list exactly its `files` allowlist;
@@ -65,7 +68,8 @@ Per package:
 Publishing is **staged**: `.github/workflows/release.yml` runs when a GitHub
 Release is published, re-validates everything (`bun run check`), verifies the
 tag against `packages/router`, and stages every package whose version is not
-yet on npm — in dependency order (`shared` → `compaction` → `router`) — via
+yet on npm — in dependency order (`shared` → `routing-core` → `compaction` →
+`router` → `pi-router`) — via
 `npm stage publish --access public` over npm trusted publishing (OIDC). There
 is no `NPM_TOKEN` and no access token. Nothing is public until a maintainer
 approves the staged versions with 2FA.
@@ -74,16 +78,19 @@ Per package, on npmjs.com: publishing access "Require two-factor
 authentication and disallow bypass 2FA tokens", and in the Trusted Publisher
 section leave **Allow npm publish** unchecked — CI only needs staged
 permission. One-time setup per package: Settings → Trusted Publisher →
-GitHub Actions → owner `231self`, repository `opencode-router`, workflow
+GitHub Actions → owner `231self`, repository `model-router`, workflow
 `release.yml` — spelling and case must match exactly. The repository must stay
 public (provenance requirement).
 
 The first successful publish must happen within **two days** of creating each
 trusted publisher or the configuration expires; approve promptly after a
-release that introduces a new package.
+release that introduces a new package. A release that adds a package name
+(`routing-core`, `pi-model-router`) needs that name's trusted-publisher config
+created **before** the first stage.
 
-Review and approve the staged versions — **shared first** (its dependents
-reference it in their published manifests), then compaction, then router:
+Review and approve the staged versions — **shared and routing-core first**
+(their dependents reference them in their published manifests), then
+compaction, then router, then pi-router:
 
 ```sh
 npm stage list                              # staged versions you can see
@@ -95,12 +102,13 @@ npm stage approve <stage-id>                # 2FA prompt; publishes it
 Or open npmjs.com → Staged Packages and approve there (same 2FA challenge).
 Staged publishing requires npm CLI ≥ 11.15; the workflow pins a newer one.
 
-To approve all three in order without babysitting npm's automated review
-(which answers `E409` for the first few minutes after staging), pass the
-ids to the helper — it waits and retries, and stops on any other failure:
+To approve the staged ids in order without babysitting npm's automated review
+(which answers `E409` for the first few minutes after staging), pass them to
+the helper — it waits and retries, and stops on any other failure. Pass only
+the ids that were staged, in approval order:
 
 ```sh
-scripts/approve-staged.sh <shared-id> <compaction-id> <router-id>
+scripts/approve-staged.sh <shared-id> <routing-core-id> <compaction-id> <router-id> <pi-router-id>
 ```
 
 Verify after approving:
@@ -197,8 +205,8 @@ and `opencode-model-router history` for visibility.
 ### From a git checkout (works before npm publish)
 
 ```sh
-git clone https://github.com/231self/opencode-router
-cd opencode-router
+git clone https://github.com/231self/model-router
+cd model-router
 bun install
 bun run build:wasm
 ```
@@ -206,13 +214,13 @@ bun run build:wasm
 OpenCode config:
 
 ```jsonc
-{ "plugins": ["/absolute/path/to/opencode-router/packages/router", "/absolute/path/to/opencode-router/packages/compaction"] }
+{ "plugins": ["/absolute/path/to/model-router/packages/router", "/absolute/path/to/model-router/packages/compaction"] }
 ```
 
 Kilo config:
 
 ```jsonc
-{ "plugin": ["/absolute/path/to/opencode-router/packages/router/src/index.js"] }
+{ "plugin": ["/absolute/path/to/model-router/packages/router/src/index.js"] }
 ```
 
 ## Post-release

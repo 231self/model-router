@@ -17,8 +17,8 @@
  */
 
 import { DEFAULT_CONFIG, mergeConfig } from "@231self/opencode-shared/config.js"
-import { Judge } from "../src/judge.js"
-import { loadCore } from "../src/wasm.js"
+import { Judge } from "@231self/routing-core/judge.js"
+import { loadCore } from "@231self/routing-core/wasm.js"
 import { FLASH, PRO } from "./e2e/scenarios.mjs"
 
 function parseArgs(argv) {
