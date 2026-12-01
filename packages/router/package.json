@@ -1,6 +1,6 @@
 {
   "name": "@231self/opencode-router",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Per-turn model routing for OpenCode V2 and Kilo, decided by a small local judge (oMLX, llama.cpp, or any OpenAI-compatible server), with a WASM routing core. The context optimiser ships in @231self/opencode-compaction.",
   "type": "module",
   "license": "Apache-2.0",
@@ -45,7 +45,7 @@
     "wasm"
   ],
   "dependencies": {
-    "@231self/opencode-shared": "^0.4.2"
+    "@231self/opencode-shared": "^0.4.3"
   },
   "scripts": {
     "build": "bun run build:wasm",

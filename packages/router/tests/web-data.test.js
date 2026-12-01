@@ -145,6 +145,21 @@ test("plans: burn where it is computable, the note where it is not", () => {
   })
   expect(unpriced.plans[0].burn).toBeNull()
   expect(unpriced.plans[0].allowanceNote).toContain("weekly")
+  // A per-seat plan carries that fact and its annual rate, so the table can
+  // print $25/user/mo instead of a price that reads like a personal plan.
+  const seat = buildPlans({ billing: { vendor: "openai-codex", plan: "business" }, turns: [], now: Date.now() })
+  expect(seat.plans[0].perSeat).toBe(true)
+  expect(seat.plans[0].annualPriceUsd).toBe(20)
+  // The same plan twice in the config is one row, not two.
+  const twice = buildPlans({
+    billing: [
+      { vendor: "openai-codex", plan: "business" },
+      { vendor: "openai-codex", plan: "business" },
+    ],
+    turns: [],
+    now: Date.now(),
+  })
+  expect(twice.plans).toHaveLength(1)
 })
 
 test("the allow-list projection drops sensitive fields from every response", () => {

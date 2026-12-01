@@ -476,9 +476,13 @@ async function openMenu(context, config) {
   if (!record) return null
   // Plans accumulate: a second setup adds a second plan beside the first
   // rather than replacing it. "Pay per token" and "skip" still replace, since
-  // they say no plan applies.
+  // they say no plan applies. Recording a plan you already have updates that
+  // row: the same plan twice would show twice and split its burn.
+  const before = resolveBillings(config?.billing).length
   const merged = saveConfig(setConfigValue(config, "billing", withPlan(config?.billing, record)))
   const plans = resolveBillings(merged?.billing ?? config?.billing)
+  const label = planLabel(record) ?? "custom plan"
+  const verb = plans.length > before ? "Added" : "Updated"
   await show(
     context,
     prose(
@@ -486,7 +490,7 @@ async function openMenu(context, config) {
         ? "Plan setup skipped. /ctx plan runs it again; the question will not repeat on its own."
         : record.payg === true || record.type === "payg"
           ? "Recorded: pay as you go — the billing type with no plan. /ctx plan adds a plan beside it."
-          : `Added ${planLabel(record) ?? "custom plan"}. Now ${plans.length} plan${plans.length === 1 ? "" : "s"} on file; /ctx plan adds another.`,
+          : `${verb} ${label}. Now ${plans.length} plan${plans.length === 1 ? "" : "s"} on file; /ctx plan adds another.`,
     ),
   )
   return merged

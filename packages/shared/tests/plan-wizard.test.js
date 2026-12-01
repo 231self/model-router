@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 
-import { parseAmount, resetPlanPromptClaim, claimPlanPrompt, runPlanWizard, shouldPromptPlanSetup } from "../src/plan-wizard.js"
+import { parseAmount, planOptions, resetPlanPromptClaim, claimPlanPrompt, runPlanWizard, shouldPromptPlanSetup } from "../src/plan-wizard.js"
 import { resolveBilling } from "../src/plan.js"
 
 /** A scripted dialog adapter: answers in order, recording every question. */
@@ -119,4 +119,21 @@ test("an empty allowance is a recorded usage-window plan, not an error", async (
   expect(record.priceUsd).toBe(20)
   expect(record.capType).toBe("usage-window")
   expect(record.allowanceCredits).toBeUndefined()
+})
+
+test("per-seat plans say so in the picker, with the annual rate", () => {
+  const rows = planOptions("openai-codex")
+  const standard = rows.find((row) => row.value === "business")
+  const premium = rows.find((row) => row.value === "business-premium")
+  // The price is per seat, and both the monthly and annual rates are named:
+  // $25/mo alone reads like a personal subscription.
+  expect(standard.title).toBe("ChatGPT Business — $25/user/mo")
+  expect(standard.description).toContain("$20/user/mo billed annually")
+  expect(standard.description).toContain("priced per seat")
+  expect(premium.title).toBe("ChatGPT Business Premium — $125/user/mo")
+  expect(premium.description).toContain("$100/user/mo billed annually")
+  // A personal plan is not marked per seat.
+  const plus = rows.find((row) => row.value === "plus")
+  expect(plus.title).toBe("ChatGPT Plus — $20/mo")
+  expect(plus.description).not.toContain("per seat")
 })

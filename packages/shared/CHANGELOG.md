@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.3 — 2026-12-01
+
+### Fixed
+
+- A plan recorded twice — running the plan setup again for the plan you already
+  have — used to add a second row. Two rows listed the plan twice and split its
+  allowance burn between the copies. Recording an existing plan now updates
+  that row in place. `resolveBillings` collapses duplicates the same way, so a
+  hand-written config can no longer double-count, and `plan` and the legacy
+  `tier` spelling of one plan are recognised as the same plan. New
+  `billingKey` names that identity.
+- Business plans are charged per seat, and the label now says so:
+  `ChatGPT Business · $25/user/mo` instead of `$25/mo`, which read like a
+  personal subscription. The catalog adds the `business-premium` seat
+  ($125/month, $100 annual, five times the usage, no five-hour limit) and
+  records the annual price beside the monthly one. The picker names both rates
+  and marks the seat price.
+
 ## 0.4.2 — 2026-12-01
 
 ### Fixed

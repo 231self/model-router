@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.3 — 2026-12-01
+
+### Changed
+
+- `/ctx plan` says "Updated" when the plan was already on file, instead of
+  claiming to have added a plan the list now replaces in place.
+- The README's unpriced-plan example uses ChatGPT Go. Plus and Pro publish a
+  usage window, so those are priced and do not carry the "allowance not
+  published" suffix.
+
+### Fixed
+
+- Requires `@231self/opencode-shared` 0.4.3: one row per plan, and business
+  plans labelled per seat.
+
 ## 0.3.2 — 2026-12-01
 
 ### Fixed

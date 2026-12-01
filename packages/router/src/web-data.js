@@ -248,6 +248,10 @@ export function buildPlans({ billing = null, turns = [], now = Date.now() } = {}
         plan: record.plan ?? record.tier,
         name: record.name ?? planLabel(record) ?? "",
         priceUsd: record.priceUsd ?? null,
+        // A per-seat price is not the plan's monthly cost, so the table has to
+        // say per seat the same way the sidebar does.
+        annualPriceUsd: record.annualPriceUsd ?? null,
+        perSeat: Boolean(record.perSeat),
         allowanceUnit: record.allowanceUnit ?? null,
         allowanceNote: record.allowanceNote ?? null,
         burn,

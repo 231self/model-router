@@ -111,6 +111,11 @@ export function planOptions(vendor, catalog = getPlanCatalog()) {
     const credits = positive(tier.allowanceCredits)
     const tokens = positive(tier.allowanceTokens)
     const usd = positive(tier.allowanceUsd)
+    // Business plans are charged per seat. The price is per person, so the row
+    // says so and names the annual rate beside it: a reader comparing $25 with
+    // $20 needs to know both are per seat and that the term is what differs.
+    const perSeat = Boolean(tier.perSeat)
+    const annual = positive(tier.annualPriceUsd)
     const detail = credits
       ? `${formatCredits(credits)} credits per month`
       : tokens
@@ -118,10 +123,13 @@ export function planOptions(vendor, catalog = getPlanCatalog()) {
         : usd
           ? `$${price}/mo buys $${usd} of API usage`
           : "Usage windows · token allowance not published"
+    const seat = perSeat
+      ? `${annual != null ? `$${annual}/user/mo billed annually · ` : ""}priced per seat`
+      : null
     return {
       value,
-      title: `${tier.name ?? value}${price != null ? ` — $${price}/mo` : ""}`,
-      description: detail,
+      title: `${tier.name ?? value}${price != null ? ` — $${price}${perSeat ? "/user" : ""}/mo` : ""}`,
+      description: seat ? `${seat} · ${detail}` : detail,
     }
   })
 }

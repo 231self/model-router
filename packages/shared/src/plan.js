@@ -76,9 +76,15 @@ export const PLAN_CATALOG = {
     feed: { provider: "limitdex", tool: "codex" },
     source: {
       url: "https://developers.openai.com/codex/pricing/",
-      checked: "2026-11-25",
+      checked: "2026-12-01",
       status: "official",
     },
+    // Business is priced per seat, and the two seat types carry different
+    // prices and usage: Standard $25/month ($20 annual), Premium $125/month
+    // ($100 annual) with 5x the usage and no five-hour limit. The seat prices
+    // and notes are from OpenAI's ChatGPT Business help article
+    // (help.openai.com/en/articles/8792828-chatgpt-business-overview), read
+    // 2026-12-01; the Codex page confirms Codex is included in both seats.
     noWeightsNote: "a usage allowance is consumed · its size is not published by the vendor",
     overage: "pause",
     tiers: {
@@ -123,9 +129,22 @@ export const PLAN_CATALOG = {
       business: {
         name: "ChatGPT Business",
         priceUsd: 25,
+        annualPriceUsd: 20,
+        // Sold per seat, in two seat types that can be mixed in one
+        // workspace. The price a business pays is per user, so the label has
+        // to say so: "$25/mo" alone reads like a personal subscription.
+        perSeat: true,
         feedPlan: "Business",
         allowanceNote:
-          "a 5-hour window and a weekly allowance are consumed · message counts not published for this tier at this check · resets weekly (rolling)",
+          "a Standard seat: 5-hour window and weekly allowance are consumed · message counts not published for this tier at this check · resets weekly (rolling)",
+      },
+      "business-premium": {
+        name: "ChatGPT Business Premium",
+        priceUsd: 125,
+        annualPriceUsd: 100,
+        perSeat: true,
+        allowanceNote:
+          "a Premium seat: 5x a Standard seat's usage and no five-hour limit (vendor, checked 2026-12-01) · size not published · resets weekly",
       },
     },
   },
@@ -351,6 +370,11 @@ export function resolveBilling(raw) {
           ? tier.name
           : [catalog?.name, tier?.name ?? planKey].filter(Boolean).join(" "),
     priceUsd,
+    // A price that is charged per seat is not the price of the plan: a
+    // business on 8 seats pays eight times this. The label says so, and the
+    // annual rate is kept for the surfaces that have room for it.
+    annualPriceUsd: positive(raw.annualPriceUsd) ?? positive(tier?.annualPriceUsd) ?? null,
+    perSeat: Boolean(raw.perSeat ?? tier?.perSeat),
     capType,
     models: Array.isArray(raw.models) ? raw.models.filter((id) => typeof id === "string") : null,
     renewsDay: positive(raw.renewsDay) && Number(raw.renewsDay) <= 28 ? Number(raw.renewsDay) : null,
@@ -493,14 +517,50 @@ export function tiersOf(entry) {
 }
 
 /**
+ * What identifies one plan in a billing config: how you pay, whose plan it
+ * is, and which one. `plan` and `tier` are the same field spelled two ways,
+ * and a custom record with neither is keyed by its name, so a re-recorded
+ * plan replaces its earlier row instead of standing beside it.
+ */
+export function billingKey(entry) {
+  if (!isPlainObject(entry)) return null
+  if (entry.payg === true || entry.type === "payg") return "type:payg"
+  if (entry.skipped === true) return "type:skipped"
+  const which = [entry.plan, entry.tier].find((value) => typeof value === "string" && value.length > 0)
+  const vendor = typeof entry.vendor === "string" ? entry.vendor : "custom"
+  const name = typeof entry.name === "string" ? entry.name : null
+  return `${entry.type ?? "subscription"}|${vendor}|${which ?? name ?? ""}`
+}
+
+/**
+ * Collapse repeated entries for the same plan, keeping each plan's first
+ * position. The later entry's stated fields win, because re-recording is how
+ * a user corrects a number. Without this, one plan recorded twice shows as
+ * two rows and its allowance burn is split between them.
+ */
+function dedupeBillings(list) {
+  const merged = new Map()
+  for (const entry of list) {
+    const key = billingKey(entry)
+    if (key === null) {
+      if (!isPlainObject(entry)) merged.set(`raw:${merged.size}`, entry)
+      continue
+    }
+    merged.set(key, merged.has(key) ? { ...merged.get(key), ...entry } : entry)
+  }
+  return [...merged.values()]
+}
+
+/**
  * Normalise a billing config into a list of resolved records. Takes one
  * record — the original single-plan shape — or an array of them, so a config
  * written before multi-plan kept working unchanged. Records that cannot
- * support a price are dropped rather than padded with guesses.
+ * support a price are dropped rather than padded with guesses, and entries
+ * that name the same plan collapse into one record.
  */
 export function resolveBillings(raw) {
   const list = Array.isArray(raw) ? raw : isPlainObject(raw) ? [raw] : []
-  return list.map((entry) => resolveBilling(entry)).filter(Boolean)
+  return dedupeBillings(list).map((entry) => resolveBilling(entry)).filter(Boolean)
 }
 
 /**
@@ -554,7 +614,15 @@ export function withPlan(billing, record) {
     : isPlainObject(billing) && billing.payg !== true && billing.type !== "payg" && billing.skipped !== true
       ? [billing]
       : []
-  return [...plans, asConfig(record)]
+  const next = asConfig(record)
+  // Recording a plan you already have updates that row instead of adding a
+  // second one: two rows would list the plan twice and split its allowance
+  // burn between them. The position stays, so the file keeps its order.
+  const key = billingKey(next)
+  const at = plans.findIndex((entry) => billingKey(entry) === key)
+  if (at === -1) return [...plans, next]
+  const merged = { ...plans[at], ...next }
+  return [...plans.slice(0, at), merged, ...plans.slice(at + 1)]
 }
 
 /**
@@ -936,8 +1004,12 @@ export function measureWindow(record, { turns = null, refPrice = null, modelID =
 export function planLabel(billing) {
   const record = resolveBilling(billing)
   if (!record) return null
-  if (record.unpriced) return `${record.name} · $${record.priceUsd}/mo · allowance not published`
-  return `${record.name} · $${record.priceUsd}/mo`
+  // A per-seat price is labelled per seat. "$25/mo" for a business plan reads
+  // like a personal subscription; "$25/user/mo" is the number the vendor
+  // prints and the number the reader is actually charged per person.
+  const price = `$${record.priceUsd}${record.perSeat ? "/user" : ""}/mo`
+  if (record.unpriced) return `${record.name} · ${price} · allowance not published`
+  return `${record.name} · ${price}`
 }
 
 /**

@@ -271,6 +271,18 @@ full catalog lives in `packages/shared/src/plan.js` and extends through
 `~/.config/omlx-router/plans.json` (a vendor has `plans`; `tiers` is the
 earlier name for the same table and still reads).
 
+One plan appears once: running the setup again for a plan already on file
+updates that row instead of adding a second one, and a hand-written duplicate
+is collapsed the same way (the later entry's fields win, the plan keeps its
+first position). Otherwise the plan would be listed twice and its allowance
+burn split between the copies.
+
+A plan charged per seat is labelled that way — `ChatGPT Business · $25/user/mo`
+— and the record keeps its annual rate beside the monthly one. The ChatGPT
+catalog holds both seats: `business` (Standard, $25 monthly / $20 annual) and
+`business-premium` ($125 monthly / $100 annual, five times the usage and no
+five-hour limit).
+
 Legacy keys are read unchanged: `tier` is the older name for `plan`, and
 `payg: true` the older marker for `"type": "payg"`. A plan whose allowance the
 vendor does not publish is recorded unpriced — it is never given an invented

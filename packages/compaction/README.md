@@ -230,12 +230,21 @@ or carries its own numbers instead: `name`, `priceUsd`, `allowanceCredits`
 Leave the allowance out for a plan that publishes none:
 
 ```json
-{ "billing": [{ "vendor": "openai-codex", "tier": "plus", "renewsDay": 1 }] }
+{ "billing": [{ "vendor": "openai-codex", "tier": "go", "renewsDay": 1 }] }
 ```
 
-That record is kept and shown as `ChatGPT Plus · $20/mo · allowance not
-published`. No burn percentage and no shadow price are computed for it,
-because the vendor publishes no token allowance to divide by. `"billing": {
+That record is kept and shown as `ChatGPT Go · $8/mo · allowance not published`.
+No burn percentage and no shadow price are computed for it, because the vendor
+publishes no size for that monthly allowance to divide by. The Plus and Pro
+tiers do publish a window, so they are priced from the size of a message
+measured on your own turns. Business plans are charged per seat and are
+labelled that way: `ChatGPT Business · $25/user/mo` is the Standard seat, and
+`business-premium` is the $125 seat with five times the usage and no five-hour
+limit. The annual rate is recorded beside the monthly one.
+
+A plan recorded twice — running `/ctx plan` again for the same plan — updates
+that row rather than adding a second one, so the list never shows the same plan
+twice with its burn split between the copies. `"billing": {
 "payg": true }` records pay-per-token and `{ "skipped": true }` records an
 explicit skip; both suppress the first-init question. The record never
 contains credentials or prompt text.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.2 — 2026-12-01
+
+### Changed
+
+- Requires `@231self/opencode-shared` 0.4.3, so the sidebar and the report show
+  the deduplicated plan list and the per-seat business label.
+
 ## 0.7.1 — 2026-12-01
 
 ### Fixed

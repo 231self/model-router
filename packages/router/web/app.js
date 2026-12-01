@@ -439,7 +439,7 @@
       { key: "name", label: "Plan", text: (p) => p.name },
       { key: "type", label: "Type", text: (p) => p.type },
       { key: "vendor", label: "Vendor", text: (p) => p.vendor },
-      { key: "priceUsd", label: "Price", right: true, text: (p) => (p.priceUsd != null ? `$${p.priceUsd}/mo` : "—"), sortValue: (p) => p.priceUsd ?? -1 },
+      { key: "priceUsd", label: "Price", right: true, text: (p) => (p.priceUsd != null ? `$${p.priceUsd}${p.perSeat ? "/user" : ""}/mo` : "—"), sortValue: (p) => p.priceUsd ?? -1 },
       { key: "used", label: "Used", right: true, text: (p) => (p.burn ? short(p.burn.used) : ""), sortValue: (p) => p.burn?.used ?? -1 },
       {
         key: "allowance",

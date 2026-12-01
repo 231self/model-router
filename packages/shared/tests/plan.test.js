@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 
 import {
   PLAN_CATALOG,
+  billingKey,
   cacheExpiryCredits,
   creditCoefficient,
   creditCost,
@@ -460,4 +461,58 @@ test("creditsFromTurns keeps record identity when given resolved records", () =>
   const usage = creditsFromTurns(turns, records, { modelID: "" })
   expect(usage.byPlan[0].record === records[0]).toBe(true)
   expect(usage.byPlan[0].credits).toBeGreaterThan(0)
+})
+
+test("re-recording a plan updates that row instead of adding a second", () => {
+  const business = { vendor: "openai-codex", plan: "business" }
+  const once = withPlan(undefined, business)
+  expect(once).toHaveLength(1)
+  // Running setup again for the plan you already have must not duplicate it.
+  const twice = withPlan(once, business)
+  expect(twice).toHaveLength(1)
+  expect(resolveBillings(twice)).toHaveLength(1)
+  // A correction to the price lands on the same row, and the row keeps its
+  // place in the file.
+  const corrected = withPlan(twice, { vendor: "openai-codex", plan: "business", priceUsd: 20 })
+  expect(corrected).toHaveLength(1)
+  expect(corrected[0].priceUsd).toBe(20)
+  // A different plan still accumulates.
+  const plus = withPlan(corrected, { vendor: "openai-codex", plan: "plus" })
+  expect(plus.map((entry) => entry.plan)).toEqual(["business", "plus"])
+})
+
+test("a hand-written config with the same plan twice resolves to one record", () => {
+  const duplicate = [
+    { vendor: "openai-codex", plan: "business" },
+    { vendor: "openai-codex", plan: "business", renewsDay: 3 },
+    { vendor: "xiaomi-mimo", tier: "max" },
+    // The same plan written with the legacy `tier` key is the same plan.
+    { vendor: "openai-codex", tier: "business", renewsDay: 3 },
+  ]
+  const records = resolveBillings(duplicate)
+  expect(records).toHaveLength(2)
+  expect(records.map((record) => record.vendor)).toEqual(["openai-codex", "xiaomi-mimo"])
+  // The later entry's stated fields win; the plan keeps its first position.
+  expect(records[0].renewsDay).toBe(3)
+  expect(billingKey({ vendor: "openai-codex", plan: "business" })).toBe(
+    billingKey({ vendor: "openai-codex", tier: "business" }),
+  )
+})
+
+test("a per-seat plan is labelled per seat, with its annual rate kept", () => {
+  // OpenAI Business: $25/user/month billed monthly, $20 annuallly, and the
+  // Premium seat is $125/$100. A bare "$25/mo" reads like a personal plan.
+  const standard = resolveBilling({ vendor: "openai-codex", plan: "business" })
+  expect(planLabel({ vendor: "openai-codex", plan: "business" })).toBe(
+    "ChatGPT Business · $25/user/mo · allowance not published",
+  )
+  expect(standard.perSeat).toBe(true)
+  expect(standard.annualPriceUsd).toBe(20)
+  const premium = resolveBilling({ vendor: "openai-codex", plan: "business-premium" })
+  expect(premium.priceUsd).toBe(125)
+  expect(premium.annualPriceUsd).toBe(100)
+  expect(planLabel({ vendor: "openai-codex", plan: "business-premium" })).toContain("$125/user/mo")
+  // A personal plan keeps the plain monthly label; Plus has a published
+  // window, so it is priced and carries no "not published" suffix.
+  expect(planLabel({ vendor: "openai-codex", plan: "plus" })).toBe("ChatGPT Plus · $20/mo")
 })
