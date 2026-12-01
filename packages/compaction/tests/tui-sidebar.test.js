@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 
-import { compactionSidebarBlock, short } from "../src/tui-sidebar.js"
+import { writePin } from "@231self/opencode-shared/state.js"
+import { compactionSidebarBlock, registerCompactionSidebar, short } from "../src/tui-sidebar.js"
 
 test("the compaction block shows window use, plan, burn, and expiry", () => {
   const block = compactionSidebarBlock({
@@ -96,4 +100,100 @@ test("the block shows the unit price with its mix basis", () => {
   // No unit price, or a free one: the line is left out, not printed as zero.
   const none = compactionSidebarBlock({ unitPrice: { usdPerMTok: 0, measured: true } })
   expect(none.items.join("\n")).not.toContain("unit ")
+})
+
+/** Isolated config and state, so no test can touch the user's files. */
+function tempEnv() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omlx-ctx-sidebar-"))
+  return {
+    OMLX_ROUTER_CONFIG: path.join(dir, "config.json"),
+    OMLX_ROUTER_STATE: path.join(dir, "state"),
+  }
+}
+
+function fakeCore() {
+  class TextRenderable {
+    constructor(_ctx, options) {
+      this.content = options?.content ?? ""
+    }
+  }
+  class BoxRenderable {
+    constructor() {
+      this.children = []
+    }
+    add(child) {
+      this.children.push(child)
+      return this.children.length
+    }
+  }
+  return { TextRenderable, BoxRenderable }
+}
+
+function hostContext() {
+  const slots = []
+  const listeners = new Map()
+  return {
+    slots,
+    renderer: {},
+    ui: {
+      slot: (input) => (slots.push(input), () => slots.splice(slots.indexOf(input), 1)),
+      router: { current: () => null },
+      toast: { show: async () => {} },
+    },
+    data: {
+      on: (type, handler) => {
+        listeners.set(type, handler)
+        return () => listeners.delete(type)
+      },
+    },
+  }
+}
+
+function restore(saved) {
+  for (const key of ["OMLX_ROUTER_CONFIG", "OMLX_ROUTER_STATE"]) {
+    if (saved[key] === undefined) delete process.env[key]
+    else process.env[key] = saved[key]
+  }
+}
+
+test("the block follows the session the sidebar is mounted for", async () => {
+  const saved = { ...process.env }
+  Object.assign(process.env, tempEnv())
+  try {
+    writePin("opencode", "ses_a", {
+      compaction: { advisory: { verdict: "compact-now", breakEvenTurns: 2, capacity: { size: 180_000, limit: 200_000, headroom: 20_000 } } },
+    })
+    writePin("opencode", "ses_b", {
+      compaction: { advisory: { verdict: "not-yet", capacity: { size: 20_000, limit: 200_000, headroom: 180_000 } } },
+    })
+    const context = hostContext()
+    const dispose = await registerCompactionSidebar(context, { core: fakeCore(), minRefreshMs: 0 })
+    const box = context.slots[0].render({ sessionID: "ses_a" })
+    expect(box.children[1].content).toContain("verdict compact now")
+    // Switching sessions mounts the slot again: the block follows, with no
+    // host event to ask it to.
+    context.slots[0].render({ sessionID: "ses_b" })
+    expect(box.children[1].content).toContain("verdict keep working")
+    dispose()
+  } finally {
+    restore(saved)
+  }
+})
+
+test("an advisory written while working repaints the block", async () => {
+  const saved = { ...process.env }
+  Object.assign(process.env, tempEnv())
+  try {
+    const context = hostContext()
+    const dispose = await registerCompactionSidebar(context, { core: fakeCore(), minRefreshMs: 0 })
+    const box = context.slots[0].render({ sessionID: "ses_live" })
+    expect(box.children[1].content).not.toContain("verdict")
+    writePin("opencode", "ses_live", {
+      compaction: { advisory: { verdict: "delegate", capacity: { size: 90_000, limit: 200_000, headroom: 110_000 } } },
+    })
+    expect(box.children[1].content).toContain("verdict delegate · looks like review")
+    dispose()
+  } finally {
+    restore(saved)
+  }
 })

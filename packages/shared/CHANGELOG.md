@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.2 — 2026-12-01
+
+### Fixed
+
+- Sidebar blocks no longer sit on stale data. A block now repaints when the
+  host mounts its slot — the only signal a session switch gives — on the host's
+  state events, and when a state file is written in this process, which is what
+  `/router policy`, `/router pin`, and `/ctx here` do without firing any event.
+- A block whose read fails keeps its last numbers and adds one `stale · reason`
+  line, instead of going quiet and looking current forever. A block that cannot
+  be built says why through the host's toast instead of vanishing.
+
+### Changed
+
+- `registerSidebarBlock` calls `compute` with `{ sessionID }` — the session the
+  slot is mounted for, falling back to the session on screen — and returns a
+  disposer that also carries `refresh()`. A burst of repaint requests coalesces
+  into one read (`minRefreshMs`, default 200 ms), because a repaint reads the
+  decision and turn logs.
+- `state.js` gained `watchStateWrites` and `notifyStateWrites`. The atomic
+  writer and the pin removals announce every write made in this process.
+
 ## 0.4.1 — 2026-11-29
 
 ### Fixed

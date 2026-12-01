@@ -1,10 +1,28 @@
 import { readConfig } from "@231self/opencode-shared/config.js"
-import { registerSidebarBlock } from "@231self/opencode-shared/sidebar.js"
+import { registerSidebarBlock, sidebarSkipNotice } from "@231self/opencode-shared/sidebar.js"
 import { readDecisions, readPin, sessionHash } from "@231self/opencode-shared/state.js"
 
 import { readQualityCache } from "./quality.js"
 
 const HOST = "opencode"
+
+/** Decisions to scan for this session's latest one. */
+const DECISION_SCAN = 200
+
+/**
+ * The newest decision for one session, or the newest of any when no session is
+ * known. Reading only the newest record overall made the block show another
+ * session's reason: with subagents and several open sessions the log interleaves
+ * them, and the line you were shown was not this session's decision.
+ */
+function latestDecision(decisions, hash) {
+  for (let index = decisions.length - 1; index >= 0; index -= 1) {
+    const record = decisions[index]
+    if (!record) continue
+    if (!hash || record.session === hash) return record
+  }
+  return null
+}
 
 /**
  * The router's sidebar block: which model this session is running and why.
@@ -126,19 +144,23 @@ export function ago(timestamp, now = Date.now()) {
 
 /**
  * Register the router block in the host sidebar. Reads its state fresh on
- * every refresh; every read is best-effort so the block survives a missing
+ * every repaint; every read is best-effort so the block survives a missing
  * config or state directory.
  */
 export function registerRouterSidebar(context, options = {}) {
   return registerSidebarBlock(context, {
+    onSkip: sidebarSkipNotice(context, "OpenCode Router"),
     ...options,
-    compute: () => {
+    compute: ({ sessionID: mounted } = {}) => {
       const config = readConfig({ write: false }).config
-      const sessionID = context.ui?.router?.current?.()?.sessionID
+      const sessionID = mounted ?? context.ui?.router?.current?.()?.sessionID ?? null
       const pin = sessionID ? readPin(HOST, sessionID) : null
-      const last = readDecisions(HOST, 1)[0] ?? null
+      const last = latestDecision(
+        readDecisions(HOST, DECISION_SCAN),
+        sessionID ? sessionHash(sessionID) : null,
+      )
       // What is running: the pin when one is active, else what the last
-      // switch actually applied, else the decision log's chosen model.
+      // switch actually applied, else what this session's last decision chose.
       const running = pin?.model ?? pin?.lastApplied ?? modelFromRef(last?.chosen)
       let quality = null
       try {

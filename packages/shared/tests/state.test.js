@@ -20,7 +20,9 @@ import {
   writeJsonAtomic,
   writePin,
   writeStats,
+  watchStateWrites,
 } from "../src/state.js"
+import { saveConfig } from "../src/config.js"
 
 function tempEnv() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omlx-router-state-"))
@@ -99,4 +101,39 @@ test("latestTurnFor returns the newest record for one session", () => {
   appendTurn(host, { ts: 4, session: mine, usedModel: "deepseek/deepseek-v4-pro" }, env)
   expect(latestTurnFor(host, mine, env).usedModel).toBe("deepseek/deepseek-v4-pro")
   expect(latestTurnFor(host, sessionHash("ses_none"), env)).toBeNull()
+})
+
+test("a state write tells this process what changed", () => {
+  const { dir, env } = tempEnv()
+  let notices = 0
+  const stop = watchStateWrites(() => notices++)
+  try {
+    writePin("opencode", "ses_watch", { model: { providerID: "a", id: "b" } }, env)
+    saveConfig({ policy: "cost" }, { env })
+    writeStats("opencode", { turns: 1 }, env)
+    clearPin("opencode", "ses_watch", env)
+    // Every write path — pin, config, stats, and a removal — announces itself,
+    // because a surface cannot poll a disk it never hears about.
+    expect(notices).toBe(4)
+    stop()
+    writePin("opencode", "ses_watch", { model: { providerID: "a", id: "c" } }, env)
+    expect(notices).toBe(4)
+  } finally {
+    stop()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a watcher that throws does not break the write", () => {
+  const { dir, env } = tempEnv()
+  const stop = watchStateWrites(() => {
+    throw new Error("watcher died")
+  })
+  try {
+    expect(() => writePin("opencode", "ses_watch", { model: { providerID: "a", id: "b" } }, env)).not.toThrow()
+    expect(readPin("opencode", "ses_watch", env)?.model.id).toBe("b")
+  } finally {
+    stop()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })

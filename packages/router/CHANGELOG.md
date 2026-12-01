@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.1 — 2026-12-01
+
+### Fixed
+
+- The sidebar block reports this session's decision. It read the newest record
+  in the decision log, and with subagents or several sessions open that is
+  often another session's model and reason.
+- The block now follows you to another session and updates after `/router`
+  commands — policy, pool, retention, pin, on/off — instead of waiting for a
+  turn to end. Needs `@231self/opencode-shared` 0.4.2, so the dependency range
+  moves to `^0.4.2`.
+
 ## 0.7.0 — 2026-11-29
 
 ### Added

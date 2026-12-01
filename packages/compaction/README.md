@@ -169,9 +169,11 @@ The router block leads the same way: `running deepseek-flash · kept for cache`
 (or `switched · cheaper`, `pinned by you`, …) — which model this session is on
 and the reason the decision log recorded — then the policy that decided it
 and the evidence: pin, quality score, judge. The blocks
-refresh on model changes and finished turns. Where the host
-has no OpenTUI or no sidebar slot, the blocks are skipped and everything else
-works.
+refresh on model changes, finished turns, and anything a `/router` or `/ctx`
+command changes, and they follow you to another session when you switch. A read
+that fails leaves the last numbers in place with one `stale · <reason>` line.
+Where the host has no OpenTUI
+or no sidebar slot, the blocks are skipped and everything else works.
 
 ## Settings
 

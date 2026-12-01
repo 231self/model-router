@@ -15,7 +15,7 @@ a model that will fail it.
 
 </div>
 
-> **Status: v0.7.0.** Routing, subagent policy, the TUI `/router` surface,
+> **Status: v0.7.1.** Routing, subagent policy, the TUI `/router` surface,
 > per-turn timing, the CLI, and the Kilo shim are implemented and tested. The
 > context optimiser moved to
 > [`@231self/opencode-compaction`](https://www.npmjs.com/package/@231self/opencode-compaction)
@@ -274,9 +274,12 @@ Changing the policy clears pins so the next turn is scored from scratch.
 ### Sidebar
 
 The router adds a block to the OpenCode sidebar showing this session's model,
-pin source, policy, judge, and quality score. It refreshes on model changes
-and finished turns. Where the host has no OpenTUI or no sidebar slot, the
-block is skipped and everything else works.
+pin source, policy, judge, and quality score. It refreshes on model changes,
+finished turns, and anything a `/router` command changes, and it follows you to
+another session when you switch. Where the host has no OpenTUI or no sidebar
+slot, the block is skipped and everything else works. If a read fails the block
+keeps its last numbers and adds one `stale · <reason>` line rather than looking
+current forever.
 
 ### Custom weights
 

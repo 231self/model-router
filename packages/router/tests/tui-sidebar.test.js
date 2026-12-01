@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 
-import { ago, decisionLine, modelFromRef, routerSidebarBlock } from "../src/tui-sidebar.js"
+import { appendDecision, sessionHash, writePin } from "@231self/opencode-shared/state.js"
+import { ago, decisionLine, modelFromRef, registerRouterSidebar, routerSidebarBlock } from "../src/tui-sidebar.js"
 
 test("the router block leads with the decision, then the evidence", () => {
   const block = routerSidebarBlock({
@@ -80,4 +84,107 @@ test("the block shows the running model after failover clears the pin", () => {
   // And with a reason from the decision, it stays one line.
   expect(decisionLine({ reason: "pin-kept" }, modelFromRef("deepseek/deepseek-flash"))).toContain("running deepseek/deepseek-flash ·")
   expect(modelFromRef("nope")).toBe(null)
+})
+
+/** Isolated config and state, so no test can touch the user's files. */
+function tempEnv() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omlx-router-sidebar-"))
+  return {
+    OMLX_ROUTER_CONFIG: path.join(dir, "config.json"),
+    OMLX_ROUTER_STATE: path.join(dir, "state"),
+  }
+}
+
+/** The two renderables the host would show: [title, bullets]. */
+function fakeCore() {
+  class TextRenderable {
+    constructor(_ctx, options) {
+      this.content = options?.content ?? ""
+    }
+  }
+  class BoxRenderable {
+    constructor() {
+      this.children = []
+    }
+    add(child) {
+      this.children.push(child)
+      return this.children.length
+    }
+  }
+  return { TextRenderable, BoxRenderable }
+}
+
+/** A host context that records the slot claim and its event subscriptions. */
+function hostContext() {
+  const slots = []
+  const listeners = new Map()
+  return {
+    slots,
+    listeners,
+    renderer: {},
+    ui: {
+      slot: (input) => (slots.push(input), () => slots.splice(slots.indexOf(input), 1)),
+      router: { current: () => null },
+      toast: { show: async () => {} },
+    },
+    data: {
+      on: (type, handler) => {
+        listeners.set(type, handler)
+        return () => listeners.delete(type)
+      },
+    },
+    fire(type) {
+      for (const handler of listeners.get(type) ?? []) handler({ type, data: {} })
+    },
+  }
+}
+
+test("a decision from another session does not overwrite this one", async () => {
+  const env = tempEnv()
+  const saved = { ...process.env }
+  Object.assign(process.env, env)
+  try {
+    // One log, two sessions, newest record from the other one.
+    appendDecision("opencode", { session: sessionHash("ses_mine"), chosen: "mine/model", reason: "cheaper-model" })
+    appendDecision("opencode", { session: sessionHash("ses_other"), chosen: "other/model", reason: "forced" })
+    const context = hostContext()
+    const dispose = await registerRouterSidebar(context, { core: fakeCore(), minRefreshMs: 0 })
+    const box = context.slots[0].render({ sessionID: "ses_mine" })
+    expect(box.children[1].content).toContain("running mine/model · switched · cheaper")
+    expect(box.children[1].content).not.toContain("other/model")
+    // Mounting the other session names that session's decision instead.
+    context.slots[0].render({ sessionID: "ses_other" })
+    expect(box.children[1].content).toContain("running other/model · pinned by you")
+    dispose()
+  } finally {
+    process.env.OMLX_ROUTER_CONFIG = saved.OMLX_ROUTER_CONFIG
+    process.env.OMLX_ROUTER_STATE = saved.OMLX_ROUTER_STATE
+    if (saved.OMLX_ROUTER_CONFIG === undefined) delete process.env.OMLX_ROUTER_CONFIG
+    if (saved.OMLX_ROUTER_STATE === undefined) delete process.env.OMLX_ROUTER_STATE
+  }
+})
+
+test("a pin written in this process repaints the block", async () => {
+  const env = tempEnv()
+  const saved = { ...process.env }
+  Object.assign(process.env, env)
+  try {
+    const context = hostContext()
+    const dispose = await registerRouterSidebar(context, { core: fakeCore(), minRefreshMs: 0 })
+    const box = context.slots[0].render({ sessionID: "ses_pin" })
+    expect(box.children[1].content).toContain("no model selected")
+    // `/router pin` writes the pin file and fires no host event; the block
+    // still has to notice.
+    writePin("opencode", "ses_pin", { model: { providerID: "mine", id: "pinned" }, forced: true })
+    // No decision record for this session, so no reason is invented: the pin
+    // line says what happened.
+    expect(box.children[1].content).toContain("running mine/pinned")
+    expect(box.children[1].content).toContain("pin forced")
+    dispose()
+  } finally {
+    process.env.OMLX_ROUTER_CONFIG = saved.OMLX_ROUTER_CONFIG
+    process.env.OMLX_ROUTER_STATE = saved.OMLX_ROUTER_STATE
+    if (saved.OMLX_ROUTER_CONFIG === undefined) delete process.env.OMLX_ROUTER_CONFIG
+    if (saved.OMLX_ROUTER_STATE === undefined) delete process.env.OMLX_ROUTER_STATE
+  }
 })

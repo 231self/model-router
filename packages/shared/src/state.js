@@ -31,12 +31,39 @@ export function ensureDir(dir) {
   return dir
 }
 
+/**
+ * Watchers for state written by this process. A surface that shows state —
+ * the TUI sidebar — cannot see a change made by a command that only touches
+ * disk, so the writers announce it here. Other processes are covered by the
+ * host's events instead, not by this list.
+ */
+const stateWatchers = new Set()
+
+/** Watch every state write in this process. Returns a stop function. */
+export function watchStateWrites(listener) {
+  if (typeof listener !== "function") return () => false
+  stateWatchers.add(listener)
+  return () => stateWatchers.delete(listener)
+}
+
+/** Announce a state write. A watcher must never break the writer. */
+export function notifyStateWrites() {
+  for (const listener of [...stateWatchers]) {
+    try {
+      listener()
+    } catch {
+      // The write already happened; a failing watcher changes nothing.
+    }
+  }
+}
+
 /** Write JSON atomically: temp file in the same directory, then rename. */
 export function writeJsonAtomic(file, value) {
   ensureDir(path.dirname(file))
   const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`
   fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`)
   fs.renameSync(tmp, file)
+  notifyStateWrites()
 }
 
 /** Read JSON; `undefined` when the file does not exist. Throws on invalid JSON. */
@@ -96,6 +123,8 @@ export function clearPin(host, sessionID, env = process.env) {
   } catch (error) {
     if (error.code !== "ENOENT") throw error
   }
+  // A removal is a state change too: the sidebar must stop showing the pin.
+  notifyStateWrites()
 }
 
 /** Remove every pin for a host (used when the policy changes). */
@@ -124,6 +153,7 @@ export function clearPins(host, env = process.env) {
       // best effort
     }
   }
+  if (removed > 0) notifyStateWrites()
   return removed
 }
 

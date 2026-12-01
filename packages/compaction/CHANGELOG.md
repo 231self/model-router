@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2 — 2026-12-01
+
+### Fixed
+
+- The sidebar block shows the session you are looking at. It refreshed only on
+  model changes and finished turns, so a session switch or a `/ctx here`
+  request left the old verdict on screen. Needs `@231self/opencode-shared`
+  0.4.2, so the dependency range moves to `^0.4.2`.
+
 ## 0.3.1 — 2026-11-26
 
 ### Fixed

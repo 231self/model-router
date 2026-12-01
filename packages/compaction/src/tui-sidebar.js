@@ -1,6 +1,6 @@
 import { readConfig } from "@231self/opencode-shared/config.js"
 import { creditsFromTurns, planLabel, projectBurn, resolveBillings } from "@231self/opencode-shared/plan.js"
-import { registerSidebarBlock } from "@231self/opencode-shared/sidebar.js"
+import { registerSidebarBlock, sidebarSkipNotice } from "@231self/opencode-shared/sidebar.js"
 import { readPin, readTurns } from "@231self/opencode-shared/state.js"
 
 const HOST = "opencode"
@@ -101,16 +101,20 @@ export function short(value) {
 }
 
 /**
- * Register the compaction block in the host sidebar. Reads its state fresh
- * on every refresh: the pin (context size, plan estimates) and the turn log
+ * Register the compaction block in the host sidebar. Reads its state fresh on
+ * every repaint: the pin (context size, plan estimates) and the turn log
  * (allowance burn). Every read is best-effort.
  */
 export function registerCompactionSidebar(context, options = {}) {
   return registerSidebarBlock(context, {
+    onSkip: sidebarSkipNotice(context, "Context Compaction"),
     ...options,
-    compute: () => {
+    compute: ({ sessionID: mounted } = {}) => {
       const config = readConfig({ write: false }).config
-      const sessionID = context.ui?.router?.current?.()?.sessionID
+      // The session the slot is mounted for, so switching sessions repaints
+      // this block with the session you are looking at rather than the last
+      // one an event mentioned.
+      const sessionID = mounted ?? context.ui?.router?.current?.()?.sessionID ?? null
       const pin = sessionID ? readPin(HOST, sessionID) : null
       const advisory = pin?.compaction?.advisory ?? null
       const planEstimates = advisory?.estimates?.plan ?? null
