@@ -38,7 +38,7 @@ jobs:
       # `registry-url`: that makes setup-node write an `.npmrc` with an
       # `_authToken` placeholder, and npm then tries token auth instead of the
       # OIDC trusted-publishing exchange.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
 
