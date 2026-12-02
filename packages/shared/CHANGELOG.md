@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.4 — 2026-12-02
+
+### Added
+
+- `catalog.js` — `repairModelCatalog` refetches the host's model list when a
+  TUI started before the service finished reading it. The TUI loads the list
+  once at start; start it a few seconds after `opencode serve` (which is what
+  a service restart invites) and `/models` keeps showing only the free models
+  for the life of that process. The repair syncs at start, retries with
+  backoff (about 30 s) until every provider the host knows has models, stops
+  early on a free-only install, and checks once more on `server.connected`.
+
 ## 0.4.3 — 2026-12-01
 
 ### Fixed

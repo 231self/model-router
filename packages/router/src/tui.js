@@ -1,4 +1,5 @@
 import { configPath, formatWeights, readConfig, resolvePolicyWeights, saveConfig, setConfigValue } from "@231self/opencode-shared/config.js"
+import { repairModelCatalog } from "@231self/opencode-shared/catalog.js"
 import { spawn } from "node:child_process"
 import { facts, join, note, plural, prose, section } from "@231self/opencode-shared/format.js"
 import { planLabel, resolveBillings, withPlan } from "@231self/opencode-shared/plan.js"
@@ -1301,6 +1302,13 @@ export default {
 
   setup(context) {
     const disposers = []
+
+    // A TUI started while the service is still reading its catalog keeps an
+    // empty model list until something refetches it — `/models` then offers
+    // only the free models. The sync is idempotent, so both TUI parts repair
+    // the same store without stepping on each other.
+    const stopCatalogRepair = repairModelCatalog(context)
+    if (typeof stopCatalogRepair === "function") disposers.push(stopCatalogRepair)
 
     try {
       const config = readConfig({ write: false }).config

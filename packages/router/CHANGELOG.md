@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.3 — 2026-12-02
+
+### Fixed
+
+- The model picker no longer stays empty when the TUI starts before the
+  service has loaded its catalog. The TUI part repairs the host's model store
+  at start (shared 0.4.4 `repairModelCatalog`), so `/models` stops showing
+  only the free models after a service restart.
+
 ## 0.7.2 — 2026-12-01
 
 ### Changed

@@ -17,6 +17,8 @@
 | Download refuses the repo | Not MLX-shaped | Use an `mlx-community/*` repo or set `judge.provision.allowNonMlx` |
 | Download completes but no judge | oMLX has not rediscovered | Reload models in the oMLX app, then `/router judge` |
 | Download is cancelled/stalled | Network or HF gating | Retry; set `judge.provision.hfToken` for gated repos |
+| `/models` shows only the free models | Start the TUI after the service is up, or wait a few seconds | Each TUI process loads the model list once. The plugins now refetch it at start with backoff and on reconnect; if it stays empty, check `opencode api GET '/api/model?location%5Bdirectory%5D=<project>'` — a 0 there means the service or a cache is the problem, not the TUI |
+| State looks empty after a disk was unmounted | The mount and its symlinks (`ls -la ~/.cache/uv`, `~/.npm`, …) | Reconnect the disk. A process that resolved while it was gone keeps the broken result until it restarts; do not recreate the symlinked folders |
 
 ## Logs and evidence
 

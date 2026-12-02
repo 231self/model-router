@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.4 — 2026-12-02
+
+### Fixed
+
+- Same start-up repair as the router (shared 0.4.4 `repairModelCatalog`): a
+  TUI opened during a service start no longer keeps an empty model list.
+
 ## 0.3.3 — 2026-12-01
 
 ### Changed

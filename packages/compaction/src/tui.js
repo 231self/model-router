@@ -1,4 +1,5 @@
 import { readConfig, saveConfig, setConfigValue } from "@231self/opencode-shared/config.js"
+import { repairModelCatalog } from "@231self/opencode-shared/catalog.js"
 import { costState, normaliseCost } from "@231self/opencode-shared/cost.js"
 import { join, note, prose, section } from "@231self/opencode-shared/format.js"
 import { creditCost, creditsFromTurns, planLabel, projectBurn, resolveBilling, resolveBillings, withPlan } from "@231self/opencode-shared/plan.js"
@@ -690,6 +691,13 @@ export default {
   setup(context) {
     const disposers = []
     const lastSeen = new Map()
+
+    // A TUI started while the service is still reading its catalog keeps an
+    // empty model list until something refetches it — `/models` then offers
+    // only the free models. The sync is idempotent, so both TUI parts repair
+    // the same store without stepping on each other.
+    const stopCatalogRepair = repairModelCatalog(context)
+    if (typeof stopCatalogRepair === "function") disposers.push(stopCatalogRepair)
 
     // First-init plan setup: ask once per process, only when no billing is
     // recorded and the model in use has no real prices. The prompt claims the

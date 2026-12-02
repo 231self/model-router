@@ -1,6 +1,6 @@
 {
   "name": "@231self/opencode-shared",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "Shared runtime for the opencode-router packages: cache-aware pricing and token measurement, config/state host adapters, and the Kilo context shim.",
   "type": "module",
   "license": "Apache-2.0",
@@ -23,6 +23,7 @@
     "./cost-resolution.js": "./src/cost-resolution.js",
     "./plan-wizard.js": "./src/plan-wizard.js",
     "./sidebar.js": "./src/sidebar.js",
+    "./catalog.js": "./src/catalog.js",
     "./tokens.js": "./src/tokens.js",
     "./config.js": "./src/config.js",
     "./state.js": "./src/state.js",
