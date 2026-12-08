@@ -161,6 +161,35 @@ names, so existing setups keep working.
 
 ## How it works
 
+The small model served by oMLX is a **judge**: it classifies the current
+request, but it does not choose the model that answers you. The router's
+decision engine makes that choice using the classification and the available
+models' capabilities, estimated quality, cost, and speed.
+
+For example, for “Debug the parser crash and add a regression test,” the
+judge is asked to identify a debugging task, estimate its complexity from
+1 to 5, and say whether it needs tools, vision, a large context, or strong
+reasoning. It also reports its confidence. It is shown a list of candidate
+models for context, but its instructions explicitly say not to pick one.
+
+The decision engine then:
+
+1. Removes models that cannot meet hard requirements, such as context size,
+   tool support, or image input.
+2. Estimates the quality the task needs and each candidate's quality and
+   projected cost. These are estimates, not guarantees of the result.
+3. Scores the candidates according to the active policy. The default `cost`
+   policy weighs cost at 60%, quality at 30%, and latency at 10%. Latency is
+   the estimated time a model takes to respond.
+4. May keep the current model instead of switching for a small score
+   improvement. Keeping it can preserve the prompt cache: content the
+   provider can reuse at a lower price on a later turn. A forced model
+   selection takes precedence over automatic routing.
+
+For simple turns the router can skip the judge. It also falls back to its own
+rules if the judge is unavailable. Use `/router explain` to inspect a
+decision and `/router pool` to see the candidate models.
+
 Three layers: a plain-JS adapter for the host, a Rust decision engine compiled to
 WebAssembly, and a short JSON-verdict call to a small local model.
 
@@ -186,14 +215,18 @@ down, deterministic heuristics take over and routing continues.
 
 ### The judge
 
-A classifier, not a chat model. It is asked one question per turn, and sees only:
+A classifier, not the model that answers the user. When called, it sees:
 
 - the turn truncated to 1,200 characters,
 - token counts, image count, and tool-failure count,
 - the deterministic signals (code, error, planning, review),
 - the candidate table — context, tools, vision, price, local flag.
 
-It never sees the transcript, file contents, or tool output.
+It is not sent the full transcript, files, or tool output separately. Text
+you put in the current prompt can itself contain file contents or tool output,
+and the first 1,200 characters of that text can be sent to the configured
+judge endpoint. The endpoint is local by default, but can be configured
+elsewhere.
 
 | Input | Value |
 |---|---|
@@ -209,10 +242,17 @@ It returns:
  "contextNeed":"small","reasoningNeed":"medium","confidence":0.8}
 ```
 
+The instructions define complexity as 1 for a one-line question, 2 for a
+small edit, 3 for a multi-file change, 4 for hard debugging or design, and
+5 for deep research or a large refactor. They describe context need as small
+under 15k tokens, medium at 15k–60k, or large over 60k; reasoning need is
+low, medium, or high.
+
 **The judge is a floor-adder.** `reconcile` lets it raise complexity, reasoning,
 or context need, but never lower what the deterministic signals already proved.
-That is why a 4B that under-classifies a multi-file refactor cannot cause an
-under-route. `confidence` is recorded but does not steer selection. On timeout,
+This limits the effect of an underestimated task, but cannot guarantee the
+signals or the judge classify every request correctly. `confidence` is recorded
+but does not steer selection. On timeout,
 HTTP, or parse failure the heuristic verdict is used, the decision log records
 `used: false`, and the turn continues.
 
