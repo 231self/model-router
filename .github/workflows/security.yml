@@ -5,6 +5,14 @@ on:
     branches: [main]
   pull_request:
 
+# The repo default token is read-only (Settings → Actions → Workflow
+# permissions). rustsec/audit-check posts a check run whenever it has
+# findings — even warnings — and fails the job if it cannot, so this
+# workflow declares the write it needs instead of relying on the default.
+permissions:
+  contents: read
+  checks: write
+
 jobs:
   scan:
     runs-on: ubuntu-latest
