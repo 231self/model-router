@@ -1,8 +1,20 @@
 # model-router
 
-Per-turn model routing and context management for **OpenCode V2** and
-**Kilo**, plus a **Pi** adapter — five packages sharing one
-pricing brain, one security gate, and one staged release pipeline.
+**Cache-aware, price-aware model routing, one turn at a time.** Choose a
+pool of local and cloud models. A quick question can stay on a low-cost
+model; a debugging turn that needs a larger context or stronger reasoning
+can switch models mid-session.
+
+A small local judge can classify the task. The router makes the decision:
+it filters for requirements such as context size, tools, and vision, then
+weighs estimated quality, cost, and latency according to your policy.
+A lower price per token doesn't always mean a cheaper turn: staying on the
+current model can reuse cached input that another model would have to process
+at full price.
+
+Use `/router explain` to see why a model was picked and `/router web` to
+inspect recent decisions, model prices, and spend. Adapters are available
+for **OpenCode V2**, **Kilo**, and **Pi**.
 
 | Package | Role |
 |---|---|
