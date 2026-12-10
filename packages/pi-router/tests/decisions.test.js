@@ -111,6 +111,17 @@ test("completion matching separates sessions, continuations and duplicate events
   expect(JSON.stringify(events)).not.toContain("PRIVATE")
 })
 
+test('only the matched successful user dispatch contributes physical cache evidence', () => {
+  const events = [], tracker = completionTracker(e => events.push(e))
+  for (const [path,status] of [['core','stop'],['sticky','stop'],['core','aborted'],['backup','stop']]) {
+    tracker.dispatch({ ...decision(), path }, 'disjoint')
+    const message = { role:'assistant', provider:'p', model:'model', timestamp:7, stopReason:status,
+      usage:{input:20000,cacheRead:75000,cacheWrite:5000} }
+    tracker.start('local',message); tracker.end('local',message)
+  }
+  expect(events.map(e => e.cacheUsage?.readShare)).toEqual([0.75,undefined,undefined,undefined])
+})
+
 test("ambiguous completions are not attributed", () => {
   const events = []
   const tracker = completionTracker((event) => events.push(event))

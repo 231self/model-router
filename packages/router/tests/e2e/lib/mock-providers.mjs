@@ -1,4 +1,5 @@
 import http from "node:http"
+import { requestShape } from '../../../../../scripts/test-support/request-shape.mjs'
 
 /**
  * A local OpenAI-compatible provider for failover e2e tests. No credentials,
@@ -32,7 +33,7 @@ export async function startMockProvider({ models, fail = () => false, preflight 
         body = {}
       }
       const model = String(body.model ?? "")
-      const entry = { path: req.url ?? "", model, at: Date.now() }
+      const entry = { path: req.url ?? "", model, at: Date.now(), shape: requestShape(body) }
       requests.push(entry)
 
       if (req.url === "/v1/models" || req.url === "/models") {
@@ -69,7 +70,7 @@ export async function startMockProvider({ models, fail = () => false, preflight 
         res.end()
         return
       }
-      if (failure) {
+      if (failure && !failure.tool) {
         entry.status = failure.status ?? 500
         res.writeHead(entry.status, { "content-type": "application/json" })
         res.end(
@@ -101,8 +102,14 @@ export async function startMockProvider({ models, fail = () => false, preflight 
           model,
           choices: [{ index: 0, delta, finish_reason: finish }],
         })}\n\n`
-      res.write(chunk({ role: "assistant", content: "ok" }, null))
-      res.write(chunk({}, "stop"))
+      if (failure?.tool) {
+        res.write(chunk({ role: 'assistant', tool_calls: [{ index: 0, id: `fixture-${requests.length}`,
+          type: 'function', function: { name: failure.tool, arguments: JSON.stringify(failure.args) } }] }, null))
+        res.write(chunk({}, 'tool_calls'))
+      } else {
+        res.write(chunk({ role: "assistant", content: "ok" }, null))
+        res.write(chunk({}, "stop"))
+      }
       res.write("data: [DONE]\n\n")
       res.end()
     })

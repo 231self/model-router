@@ -53,6 +53,11 @@ The pool can mix cloud models with local oMLX or llama.cpp models. Loopback
 providers are priced at zero, so a capable local model can take routine turns
 while cloud models handle the hard ones.
 
+On the development branch, `economics.quotaPressure: "observe"` compares
+routes against explicitly mapped allowance windows without changing the model.
+Use `active` to favor an otherwise adequate model on a less constrained
+account. See [configuration](../../docs/configuration.md#optional-routing-economics-development-checkout).
+
 ## Quick start
 
 ```sh

@@ -246,6 +246,29 @@ first-party billing still wins when the host does report it. Prices are cached a
 refresh` refetches. `opencode-model-router pricing provider/model` looks up one
 model. Set `"source": "off"` to use only what the host reports.
 
+## Optional routing economics (development checkout)
+
+`economics.quotaPressure` defaults to `off`. Use `observe` to record which
+model the quota-aware scorer would pick without changing dispatch. `active`
+uses that scorer. `/router explain` lists the binding window for each affected
+model. It is an advisory score; it does not remove a model from the pool.
+
+To supply a verified snapshot, map physical `provider/model` IDs in
+`economics.quota.modelScopes` to an opaque scope of your choosing (not an API
+key), and put the snapshot in `economics.quota.windows`. Each entry needs
+`scope`, `source: "provider"`, `unit` (`requests`, `tokens`, `credits`, or
+`USD`), `capacity`, `used` or `remaining`, `observedAt`, and `maxAgeMs`.
+Timestamps are Unix milliseconds. Use `startMs` and `resetMs` for a fixed
+window or `durationMs` for a rolling window. Only a fresh observation counts.
+For `requests`, the default draw is one dispatch; other units require an
+explicit `drawByModel` in the same unit. No provider lookup happens on the
+routing path. Without a scope mapping or comparable draw, there is no penalty.
+
+The largest applicable window penalty wins; overlapping windows do not add.
+`economics.quotaThreshold` defaults to `0.8` and `economics.quotaScoreCap` to
+`0.15` (maximum `0.25`). State for a different account, a pricing estimate,
+and a partial local usage log are not statements of account balance.
+
 ## `billing`
 
 What you pay for, so plan rates can replace list prices. The schema is

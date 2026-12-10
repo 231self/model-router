@@ -532,6 +532,12 @@
       if (d.error) add("error", d.error)
       add("session", d.session || "—")
       box.append(grid)
+      if (d.cacheProjection) {
+        const p = d.cacheProjection
+        add('cache forecast', `${p.horizon} turns · stay $${p.stayTotal.toFixed(4)} / switch $${p.switchTotal.toFixed(4)}`)
+        add('break-even', p.breakEvenTurn ? `turn ${p.breakEvenTurn}` : 'not reached')
+        add(p.mode, `proposed ${p.proposed} · applied ${p.applied}`)
+      }
       if (d.candidates && d.candidates.length) {
         const scores = el("div", "detail-scores")
         for (const candidate of d.candidates) {

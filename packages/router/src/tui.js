@@ -360,6 +360,9 @@ function formatCost(cost) {
   return `${money(tier.input)}/${money(tier.output)}`
 }
 
+import { cacheLine } from "@231self/routing-core/cache-evidence.js"
+import { quotaLines } from "@231self/routing-core/quota-evidence.js"
+
 function explainLines(record) {
   const blocks = [
     section("decision", [
@@ -369,6 +372,8 @@ function explainLines(record) {
       ["applied", `${record.applied ?? "?"}${record.error ? ` · error ${record.error}` : ""}`],
     ]),
   ]
+  if (record.cacheProjection) blocks.push(cacheLine(record.cacheProjection))
+  blocks.push(...quotaLines(record.quotaPressure))
   const verdict = record.verdict
   if (verdict) {
     blocks.push(

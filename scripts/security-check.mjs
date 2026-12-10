@@ -68,19 +68,8 @@ const PACKAGES = [
 /** Workspace siblings may depend on each other; nothing else may be present. */
 const WORKSPACE_PREFIX = "@231self/"
 
-/** Secret shapes worth failing a build over. */
-export const SECRET_PATTERNS = [
-  ["OpenAI-style key", /\bsk-[A-Za-z0-9_-]{20,}\b/],
-  ["GitHub token", /\bgh[pousr]_[A-Za-z0-9]{20,}\b/],
-  ["npm token", /\bnpm_[A-Za-z0-9]{20,}\b/],
-  ["AWS access key id", /\bAKIA[0-9A-Z]{16}\b/],
-  ["Slack token", /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/],
-  ["private key block", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
-  [
-    "credential assignment",
-    /\b(api[_-]?key|apikey|secret|token|password|passwd|authorization)\b\s*[:=]\s*["']([^"']{16,})["']/i,
-  ],
-]
+import { SECRET_PATTERNS } from '../packages/routing-core/src/redaction.js'
+export { SECRET_PATTERNS }
 
 /** The config format's documented placeholder, not a secret. */
 const PLACEHOLDER = /^\{env:[A-Z0-9_]+\}$/i

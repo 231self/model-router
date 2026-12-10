@@ -12,6 +12,7 @@
     "test": "bun run build:wasm && bun test",
     "test:rust": "cargo test --manifest-path packages/router/core/Cargo.toml && cargo test --manifest-path packages/compaction/core/Cargo.toml",
     "check": "bash scripts/check.sh",
+    "postinstall": "node scripts/dereference-workspace-links.mjs",
     "security": "node scripts/security-check.mjs",
     "test:e2e": "bun packages/router/tests/e2e/run.mjs",
     "test:e2e:live": "bun packages/router/tests/e2e/run.mjs --real-judge --only live-judge",

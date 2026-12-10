@@ -16,6 +16,8 @@
  *   direct        → configured default; no routing state changes.
  */
 
+import { quotaRejection } from "@231self/routing-core/quota-retry.js"
+import { attachQuotaEvidence } from "@231self/routing-core/quota-evidence.js"
 import { estimateTokens } from "@231self/opencode-shared/tokens.js"
 import { sessionHash } from "@231self/opencode-shared/state.js"
 
@@ -201,7 +203,7 @@ export function poolModel({ ref, model, override = {} }) {
  * state (pin/stats from earlier turns).
  */
 export function buildCoreRequest({ sessionId, signals, pool, state = {}, config = {}, nowMs, judgeAvailable = false }) {
-  return {
+  return attachQuotaEvidence({
     abi: 1,
     nowMs: nowMs ?? Date.now(),
     host: "pi",
@@ -230,7 +232,7 @@ export function buildCoreRequest({ sessionId, signals, pool, state = {}, config 
     // the judge enabled the core may answer `need_judge` instead of deciding.
     judge: { verdict: null, cached: false, unavailable: !judgeAvailable },
     stats: state.stats ?? { decisions: 0, switches: 0 },
-  }
+  })
 }
 
 /**
@@ -257,6 +259,11 @@ export function planRoute({ request, state = {}, config = {} }) {
 
   if (reason === "retry") {
     const failure = classifyFailure(request.failed)
+    if (config.quotaMode === 'active' && quotaRejection(request.failed?.error ?? request.failed?.message?.error)) {
+      if (!config.quotaBackupEligible || !config.backup || backupUsed || toolsDone || !Array.isArray(request.failed?.message?.content) ||
+          producedOutput(request.failed)) return {kind:'keep',state}
+      return { kind:'backup',state:{...state,backupUsed:true} }
+    }
     if (failure === "prefill-guard") {
       if (backupUsed || toolsDone || producedOutput(request.failed)) {
         return {

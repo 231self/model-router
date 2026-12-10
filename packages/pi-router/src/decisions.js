@@ -1,3 +1,5 @@
+import { cacheReport, normalizeCacheUsage } from "@231self/routing-core/cache-evidence.js"
+import { quotaLines } from "@231self/routing-core/quota-evidence.js"
 import { createHash, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
@@ -60,6 +62,7 @@ export function toWebDecision(row) {
     source: names(row?.source) ?? "",
     reason: names(row?.reason) ?? "",
     stage: names(row?.path) ?? "",
+    ...(row.cacheProjection ? { cacheProjection: cacheReport(row.cacheProjection) } : {}),
     turnClass: names(classification?.task) ?? "",
     policy: names(row?.policy) ?? "",
     complexity: number(classification?.complexity) ?? 0,
@@ -79,6 +82,9 @@ export function createDecision({ session, chosen, path, log, policy, estimatedIn
   return {
     version: VERSION, type: "decision", id: randomUUID(), at: Date.now(), session, chosen, path,
     policy: names(log?.policy ?? policy), reason: names(log?.reason ?? path), source: names(log?.source),
+    ...(log?.cacheProjection ? { cacheProjection: cacheReport(log.cacheProjection) } : {}),
+    ...(log?.quotaPressure ? { quota: quotaLines(log.quotaPressure), quotaProposed: names(log.quotaPressure.proposed) } : {}),
+    ...(log?.planning ? {planning:{recommend:names(log.planning.recommend),reason:names(log.planning.reason)}} : {}),
     classification: classification(log?.verdict),
     candidates: candidateRows(log?.top),
     estimatedInput: number(estimatedInput), judge: judge.outcome, judgeMs: number(judge.ms), routeMs,
@@ -126,10 +132,20 @@ export function decisionStore(dir, maxBytes = MAX_BYTES) {
             if (row.type === "decision") decisions.set(row.id, {
               at: number(row.at), session: names(row.session), chosen: names(row.chosen), path: names(row.path),
               policy: names(row.policy), reason: names(row.reason), source: names(row.source),
+              ...(row.cacheProjection ? { cacheProjection: cacheReport(row.cacheProjection) } : {}),
+              ...(row.planning ? {planning:{recommend:names(row.planning.recommend),reason:names(row.planning.reason)}} : {}),
+              ...(Array.isArray(row.quota) ? { quota: row.quota.slice(0, 8).map(names), quotaProposed: names(row.quotaProposed) } : {}),
               classification: classification(row.classification), candidates: candidateRows(row.candidates),
               estimatedInput: number(row.estimatedInput), judge: names(row.judge),
               judgeMs: number(row.judgeMs), routeMs: number(row.routeMs),
             })
+            const entry=decisions.get(row.id)
+            if (entry?.planning && row.type==='delegate-outcome') entry.planning.outcome=names(row.code)
+            if (entry?.planning && row.type==='delegate-usage') {
+              entry.planning.target=names(row.model)
+              entry.planning.usage=usageCounters(row.usage)
+              entry.planning.estimatedUsd=number(row.estimatedUsd)
+            }
             if (row.type === "completion" && decisions.has(row.id)) {
               const entry = decisions.get(row.id)
               if (!entry.completion) entry.completion = {
@@ -150,9 +166,9 @@ export function decisionStore(dir, maxBytes = MAX_BYTES) {
 export function completionTracker(append) {
   const pending = new Map()
   return {
-    dispatch(record) {
+    dispatch(record, accounting) {
       if (!record.session) return
-      pending.set(record.session, pending.has(record.session) ? null : { record })
+      pending.set(record.session, pending.has(record.session) ? null : { record, accounting })
     },
     start(session, message) {
       const entry = pending.get(session)
@@ -176,7 +192,14 @@ export function completionTracker(append) {
       append({
         version: VERSION, type: "completion", id: entry.record.id,
         actual: modelLabel(message), status, usage: usageCounters(usage),
+        ...(entry.accounting && entry.record.path === 'core' && status === 'stop' ? {
+          cacheUsage: normalizeCacheUsage({ kind: 'physical-request', semantics: entry.accounting, provenance: 'host',
+            input: usage?.input, read: usage?.cacheRead, write: usage?.cacheWrite }),
+        } : {}),
       })
+      if (status==='stop' && entry.record.path==='core' && usage?.cacheRead>0) {
+        return {model:modelLabel(message),timestamp:message.timestamp}
+      }
     },
     reset(session) { pending.delete(session) },
   }

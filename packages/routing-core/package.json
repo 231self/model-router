@@ -20,8 +20,13 @@
     "./pricing.js": "./src/pricing.js",
     "./quality.js": "./src/quality.js",
     "./pool.js": "./src/pool.js",
+    "./planning-brief.js": "./src/planning-brief.js",
     "./web.js": "./src/web.js",
     "./web-data.js": "./src/web-data.js",
+    "./cache-evidence.js": "./src/cache-evidence.js",
+    "./tool-streak.js": "./src/tool-streak.js",
+    "./quota-retry.js": "./src/quota-retry.js",
+    "./quota-evidence.js": "./src/quota-evidence.js",
     "./format.js": "./src/format.js",
     "./version.js": "./src/version.js"
   },

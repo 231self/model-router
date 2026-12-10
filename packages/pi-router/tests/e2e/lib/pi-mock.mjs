@@ -1,4 +1,5 @@
 import http from "node:http"
+import { requestShape } from '../../../../../scripts/test-support/request-shape.mjs'
 
 /**
  * A loopback OpenAI-completions mock for Pi e2e tests. No credentials, no
@@ -18,14 +19,14 @@ import http from "node:http"
  * Every request is recorded so tests can assert exactly which model received
  * what, and how many times.
  */
-export async function startPiMock({ script = [] } = {}) {
+export async function startPiMock({ script = [], onChat, gate } = {}) {
   const requests = []
   let queue = [...script]
 
   const server = http.createServer((req, res) => {
     const chunks = []
     req.on("data", (chunk) => chunks.push(chunk))
-    req.on("end", () => {
+    req.on("end", async () => {
       const bodyText = Buffer.concat(chunks).toString("utf8")
       let body = {}
       try {
@@ -38,6 +39,7 @@ export async function startPiMock({ script = [] } = {}) {
         model: String(body.model ?? ""),
         at: Date.now(),
         messages: Array.isArray(body.messages) ? body.messages.length : 0,
+        shape: requestShape(body),
       }
       requests.push(entry)
 
@@ -47,6 +49,8 @@ export async function startPiMock({ script = [] } = {}) {
         return
       }
 
+      onChat?.()
+      if (gate) await gate
       const spec = queue.length > 1 ? queue.shift() : queue[0]
       if (!spec || spec.type === "hang") {
         // Never respond: the test cancels the run and asserts nothing else
@@ -106,6 +110,7 @@ export async function startPiMock({ script = [] } = {}) {
           created,
           model: entry.model,
           choices: [{ index: 0, delta, finish_reason: finish }],
+          ...(finish && spec.usage ? {usage:spec.usage} : {}),
         })}\n\n`
       if (spec.type === "toolCall") {
         res.write(
@@ -115,7 +120,7 @@ export async function startPiMock({ script = [] } = {}) {
               tool_calls: [
                 {
                   index: 0,
-                  id: "call_1",
+                  id: `call_${requests.length}`,
                   type: "function",
                   function: {
                     name: spec.name,

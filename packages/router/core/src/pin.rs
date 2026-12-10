@@ -267,11 +267,14 @@ pub fn select(
                         })
                 })
                 .cloned();
+            let qualified = source == "qualified-recovery";
+            let improves = best.quality > current.quality + 1e-9;
             let cost_candidate = cheapest_adequate.filter(|candidate| {
-                !candidate
-                    .model
-                    .reference()
-                    .same_model(&current.model.reference())
+                !qualified
+                    && !candidate
+                        .model
+                        .reference()
+                        .same_model(&current.model.reference())
                     && settings.pin.cost_switch_ratio > 0.0
                     && current.cost_usd > candidate.cost_usd * settings.pin.cost_switch_ratio
             });
@@ -310,10 +313,12 @@ pub fn select(
             let within_threshold = pin_mode == "cache" || delta <= settings.pin.switch_threshold;
             let keep =
                 adequate && !idle && !jump && !age && !turns && !cost_release && within_threshold;
-            if keep
-                || (!cost_release
-                    && challenger_blocked
-                    && delta <= settings.pin.switch_threshold.max(0.0))
+            if (qualified && !improves)
+                || (!qualified
+                    && (keep
+                        || (!cost_release
+                            && challenger_blocked
+                            && delta <= settings.pin.switch_threshold.max(0.0))))
             {
                 state.last_turn_at = now;
                 state.last_turn_class = envelope.turn_class.clone();
@@ -329,7 +334,9 @@ pub fn select(
                     switched,
                 };
             }
-            reason = if !adequate {
+            reason = if qualified && improves {
+                "repeated-tool-failure".to_string()
+            } else if !adequate {
                 "quality-gate".to_string()
             } else if idle {
                 "idle-switch".to_string()

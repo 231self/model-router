@@ -200,6 +200,49 @@ provider reported zero, because Pi fills in some counters itself.
 If Pi is killed hard, a `pi-router-decisions.jsonl.lock` file can be left
 behind. Close every Pi process using that directory before removing it.
 
+In a development checkout the shared `economics.quotaPressure` setting also
+accepts `observe` or `active` (default `off`). Only fresh, explicitly mapped
+allowance windows affect the score. `/router explain` shows the binding window.
+See [configuration](../../docs/configuration.md#optional-routing-economics-development-checkout).
+
+### Optional planning call (development checkout)
+
+Set `planningDelegate` in `pi-router.json`. Start with `observe`: the router
+can recommend a call, but sends nothing. `/router explain` shows the decision.
+Replace `example/strong-planner` with an authenticated physical model in your
+pool. Change `mode` to `active` only if that provider may receive the latest
+user request and bill for a separate call. Set it to `off` to stop.
+
+```json
+{
+  "planningDelegate": {
+    "mode": "observe",
+    "model": "example/strong-planner",
+    "maxExtraUsd": 0.01,
+    "maxInputTokens": 1024,
+    "maxOutputTokens": 128,
+    "timeoutMs": 3000,
+    "cacheTtlMs": 60000
+  }
+}
+```
+
+Dispatch is qualified for Pi CLI 1.8.0 and 1.9.0. Other versions and embedded
+SDK hosts keep the ordinary route. Pi delegates only on a classified planning turn when the ordinary route
+already keeps the pinned model. Both models must use `openai-completions`,
+with flat known rates and quality estimates; the delegate must be stronger
+and non-reasoning. The immediately previous matched primary completion must
+have reported cache reads within `cacheTtlMs` (at most five minutes). A plan
+or mapped billing scope disables this path. The budget is an estimate at the
+known rates, not a provider billing guarantee.
+
+The side call gets plain user text, no history or tools. Attachments,
+structured blocks and recognized credential patterns make the turn ineligible;
+this filter cannot identify arbitrary confidential prose. A successful advisory
+is appended to the outgoing primary request, not written to session history.
+If the call times out or fails, Pi uses the ordinary primary without a note.
+Delegate token counts are recorded separately from primary completions.
+
 ## Limits
 
 - Compaction is not ported: Pi's own compaction is untouched, so the

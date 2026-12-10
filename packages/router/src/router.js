@@ -1,3 +1,7 @@
+import { supportedConfig } from "@231self/routing-core/wasm.js"
+import { ExhaustedScopes, quotaRejection, scopedBackup } from "@231self/routing-core/quota-retry.js"
+import { ToolStreak } from "@231self/routing-core/tool-streak.js"
+import { attachQuotaEvidence } from "@231self/routing-core/quota-evidence.js"
 import { readConfig } from "@231self/opencode-shared/config.js"
 import { Judge, readJudgeNoise } from "@231self/routing-core/judge.js"
 import { isLoopback, providerBaseURLs, resolvePool } from "@231self/routing-core/pool.js"
@@ -317,11 +321,14 @@ export class Router {
     this.appliedMode = appliedMode
     this.fetchImpl = fetchImpl ?? globalThis.fetch
     this.failures = new Map()
+    this.exhausted = new ExhaustedScopes()
+    this.executedTools = new ToolStreak()
+    this.trackedRuns = new Map()
     this.lastJudgeError = null
   }
 
   config() {
-    return readConfig({ env: this.env, seed: this.configOptions, write: true }).config
+    return supportedConfig(readConfig({ env: this.env, seed: this.configOptions, write: true }).config, this.core)
   }
 
   async session(sessionID) {
@@ -521,11 +528,20 @@ export class Router {
       }
       const guarded = pool.filter((model) => fitsGuard(model))
       const eligiblePool = guarded.length ? guarded : pool
-      const eligible = eligiblePool.filter((model) => !needsVerification(model) ||
+      const eligible = eligiblePool.filter(m => config.economics?.quotaPressure !== 'active' || pin?.forced ||
+        !this.exhausted.blocked(config, refOf(m), Date.now())).filter((model) => !needsVerification(model) ||
         (measured && sizedPrompt && (!pending || completed) && totalInput <= inputBudget(model, config)))
       const stats = readStats(this.host, this.env) ?? { decisions: 0, switches: 0 }
 
       const hash = sessionHash(sessionID)
+      const recoveryMode = config.loopEscalation?.mode
+      const previousMode = this.trackedRuns.get(sessionID)
+      const failureCount = this.executedTools.consume(sessionID, Date.now())
+      this.trackedRuns.delete(sessionID)
+      if (this.host === 'opencode' && ['active','observe'].includes(recoveryMode)) {
+        if (this.trackedRuns.size >= 128) this.trackedRuns.delete(this.trackedRuns.keys().next().value)
+        this.trackedRuns.set(sessionID, recoveryMode)
+      }
       // The turn log is the one source for the projection's assumptions: the
       // cache-read share and the output size are measured from it where
       // turns exist, and fall back to the configured estimates otherwise.
@@ -547,7 +563,7 @@ export class Router {
       const noise = readJudgeNoise(this.env)
       const noiseBand = judgeNoiseMatches(noise, config.judge) ? Number(noise.band) || 0 : 0
       const switchThreshold = Math.max(Number(config.pin?.switchThreshold) || 0, noiseBand)
-      const request = {
+      const request = attachQuotaEvidence({
         abi: 1,
         nowMs: Date.now(),
         host: this.host,
@@ -567,7 +583,8 @@ export class Router {
           promptTokens,
           images: countImages(event?.prompt?.files),
           lastContextTokens,
-          toolFailures: this.failures.get(sessionID)?.count ?? 0,
+          toolFailures: recoveryMode === 'active' && this.host === 'opencode' ? 0 : this.failures.get(sessionID)?.count ?? 0,
+          ...(previousMode === recoveryMode && /^(continue|try again|retry)[.!]?$/i.test(promptText.trim()) ? { recoveryFailures: failureCount } : {}),
           turnClassHint: null,
         },
         pool: eligible,
@@ -582,7 +599,7 @@ export class Router {
         pin: completed && !pin?.forced ? null : pinForRequest(pin),
         judge: { verdict: null, cached: false, unavailable: false },
         stats,
-      }
+      })
 
       let coreMs = 0
       let coreStarted = Date.now()
@@ -616,8 +633,11 @@ export class Router {
           pool.some((model) => smaller(model) && inputBudget(model, config) < totalInput)) {
         const probe = this.core.route({
           ...request,
+          kind: 'compact-probe',
+          cacheSnapshot: undefined,
+          quotaEvidence: undefined,
           pool,
-          turn: { ...request.turn, lastContextTokens: 0 },
+          turn: { ...request.turn, lastContextTokens: 0, recoveryFailures: 0 },
           judge: { ...request.judge, unavailable: true },
         })
         const wanted = probe.decision && pool.find((model) => sameModel(refOf(model), decisionRef(probe.decision)))
@@ -715,6 +735,11 @@ export class Router {
         switchMs,
       })
       this.telemetry?.notePrompt(sessionID, {
+        messageID: event.messageID,
+        eligible: result.log?.top?.map(refOf).filter(Boolean) ?? [],
+        trackPhysical: config.economics?.quotaPressure === 'active' || ['observe','active'].includes(config.economics?.cacheProjection) || this.trackedRuns.has(sessionID),
+        cacheAccounting: ['observe','active'].includes(config.economics?.cacheProjection)
+          ? config.economics?.cacheAccounting?.[result.log?.chosen] ?? 'unknown' : null,
         at: promptStarted,
         routeMs,
         judgeMs: judgeMs ?? 0,
@@ -756,6 +781,26 @@ export class Router {
       const failed = refOf(event?.model)
       if (!sessionID || !failed) return
       const capacityGuard = isCapacityGuard(event?.error)
+      if (config.economics?.quotaPressure === 'active' && (capacityGuard || [402,429].includes(event?.error?.status))) {
+        const quota = quotaRejection(event.error)
+        if (capacityGuard) event.decision = { retry:false }
+        if (!quota && !capacityGuard) return // leave generic rate limiting to the host
+        const p = this.telemetry?.retryAdmission?.(sessionID, event.model)
+        if (!p || p.backupAttempted || !sameModel(failed, refOf((await this.session(sessionID))?.model)) ||
+            p !== this.telemetry.retryAdmission(sessionID,event.model) || p.backupAttempted || readPin(this.host,sessionID,this.env)?.forced) return
+        if (quota) this.exhausted.block(config,failed,Date.now())
+        const label = config.economics.quota?.backup
+        const target = p.eligible.find(m => `${m.providerID}/${m.id}` === label)
+        if (!target || sameModel(target,failed) || this.exhausted.blocked(config,target,Date.now()) ||
+            (quota && !scopedBackup(config,failed,target,p.eligible))) return
+        p.backupAttempted = true
+        if (target.providerID === failed.providerID) p.quotaRedirect = {from:failed,to:target}
+        else await this.ctx.session.switchModel({sessionID,model:target})
+        event.decision = {retry:true,delay:Number(config.failover?.retryDelayMs) || 1000}
+        return
+      }
+      this.telemetry?.invalidate?.(sessionID)
+      this.executedTools.reset(sessionID)
       if (!isFailoverError(event?.error) && !capacityGuard) return
 
       const now = Date.now()
@@ -838,7 +883,9 @@ export class Router {
           source: "failover",
           judge: { used: false, cached: false },
           applied: to ? "same-turn" : "none",
-          error: String(event?.error?.message ?? event?.error?.type ?? "provider error"),
+          // Provider error messages can echo prompts or request headers. The
+          // classifier has already inspected the response; persist only a code.
+          error: capacityGuard ? 'prefill-memory-guard' : `provider-error-${Number(event?.error?.status) || 'unknown'}`,
           top: [],
           turnClass: "",
           complexity: 0,
@@ -879,6 +926,15 @@ export class Router {
       const current = refOf(event?.model)
       if (!current) return
 
+      if (config.economics?.quotaPressure === 'active') {
+        const p = this.telemetry?.pending?.get(sessionID)
+        const one = p?.quotaRedirect
+        if (one) {
+          delete p.quotaRedirect
+          if (!p.ambiguous && !p.toolStarted && sameModelAndVariant(current,one.from) && one.to.providerID === current.providerID) event.model = one.to
+          return
+        }
+      }
       const pin = readPin(this.host, sessionID, this.env) ?? {}
       const redirect = pin.redirect
       if (!redirect?.from || !redirect?.to) return
@@ -976,11 +1032,25 @@ export class Router {
       // ignore
     }
     this.failures.delete(sessionID)
+    this.executedTools.reset(sessionID)
+    this.trackedRuns.delete(sessionID)
+    this.telemetry?.invalidate?.(sessionID)
+  }
+
+  toolBefore(event) {
+    this.telemetry?.toolStarted?.(event?.sessionID)
+    if (this.trackedRuns.has(event?.sessionID) && this.telemetry?.matchesTool?.(event.sessionID,event.messageID) && event.id) {
+      this.executedTools.start(event.sessionID, JSON.stringify([event.messageID,event.id]), event.tool, event.input, Date.now())
+    }
   }
 
   toolAfter(event) {
     const sessionID = event?.sessionID
     if (!sessionID) return
+    if (this.trackedRuns.has(sessionID)) {
+      const executed = event.status === 'completed' || (event.status === 'error' && event.error?._tag === 'Tool.Error')
+      this.executedTools.finish(sessionID, JSON.stringify([event.messageID,event.id]), { executed, failed: event.status === 'error' }, Date.now())
+    }
     if (event?.status === "error") {
       const previous = this.failures.get(sessionID)
       const tool = String(event?.tool ?? "")

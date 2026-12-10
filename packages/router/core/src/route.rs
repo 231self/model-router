@@ -215,6 +215,33 @@ fn rank_escalation(candidates: &mut [Candidate]) {
 }
 
 pub fn handle(request: RouteRequest) -> Value {
+    let mut result = recovery_route(&request);
+    if let Some(plan) = crate::planning::recommendation(&request, &result) {
+        result["log"]["planning"] = plan.clone();
+        result["planning"] = plan;
+    }
+    result
+}
+
+fn recovery_route(request: &RouteRequest) -> Value {
+    let recovery = request.kind == "primary" && request.turn.recovery_failures >= 3;
+    if recovery && request.settings.loop_escalation["mode"] == "observe" {
+        let mut baseline = route_once(request, false);
+        if baseline["action"] == "decide" {
+            let proposal = route_once(request, true);
+            baseline["log"]["loopRecovery"] = json!({"mode":"observe", "proposed":proposal["log"]["chosen"],"applied":baseline["log"]["chosen"]});
+        }
+        return baseline;
+    }
+    let active = recovery && request.settings.loop_escalation["mode"] == "active";
+    let mut result = route_once(request, active);
+    if active && result["action"] == "decide" {
+        result["log"]["loopRecovery"] = json!({"mode":"active","proposed":result["log"]["chosen"],"applied":result["log"]["chosen"]});
+    }
+    result
+}
+
+fn route_once(request: &RouteRequest, recovery: bool) -> Value {
     if request.abi != ABI_VERSION {
         return json!({
             "abi": ABI_VERSION,
@@ -223,26 +250,43 @@ pub fn handle(request: RouteRequest) -> Value {
         });
     }
 
+    if request.kind == "capabilities" {
+        return json!({"abi": ABI_VERSION, "action": "capabilities", "cacheCompare": 1, "quotaScoring": 1, "qualifiedRecovery": 1});
+    }
+    if request.kind == "cache.compare" {
+        return match crate::cache::compare(request) {
+            Some(estimate) => {
+                json!({"abi": ABI_VERSION, "action": "estimate", "estimate": estimate})
+            }
+            None => {
+                json!({"abi": ABI_VERSION, "action": "skip", "reason": "missing_projection_basis"})
+            }
+        };
+    }
     let envelope = envelope::build(&request.turn);
 
     if !request.settings.enabled {
-        return skip(&request, &envelope, "disabled");
+        return skip(request, &envelope, "disabled");
     }
-    if is_subagent(&request) && !request.settings.subagents.enabled {
-        return skip(&request, &envelope, "subagents_disabled");
+    if is_subagent(request) && !request.settings.subagents.enabled {
+        return skip(request, &envelope, "subagents_disabled");
     }
     if request.pool.is_empty() {
-        return skip(&request, &envelope, "no_pool");
+        return skip(request, &envelope, "no_pool");
     }
 
-    let agent = agent_policy(&request);
-    let policy = policy_for(&request, agent.as_ref());
+    let agent = agent_policy(request);
+    let policy = policy_for(request, agent.as_ref());
 
     let mut verdict = triage::heuristic(&envelope);
     let mut source = "heuristic";
     let mut mode = Mode::Decide;
 
-    if envelope.signals.trivial {
+    if recovery {
+        verdict = triage::escalation();
+        source = "qualified-recovery";
+        mode = Mode::Escalate;
+    } else if envelope.signals.trivial {
         verdict = triage::trivial(&envelope);
         source = "triage";
     } else if request.turn.tool_failures >= 3 {
@@ -254,7 +298,7 @@ pub fn handle(request: RouteRequest) -> Value {
         source = "judge";
     }
 
-    if let Some((reference, force_source)) = forced_reference(&request, agent.as_ref()) {
+    if let Some((reference, force_source)) = forced_reference(request, agent.as_ref()) {
         let selection = pin::forced(
             reference,
             force_source,
@@ -263,11 +307,11 @@ pub fn handle(request: RouteRequest) -> Value {
             request.pin.as_ref(),
             request.now_ms,
         );
-        return decide(&request, &envelope, &verdict, selection, &policy);
+        return decide(request, &envelope, &verdict, selection, &policy);
     }
 
     if source == "heuristic" && request.settings.judge.enabled && !request.judge.unavailable {
-        return need_judge(&request, &envelope);
+        return need_judge(request, &envelope);
     }
 
     let context = score::ScoreContext {
@@ -285,23 +329,116 @@ pub fn handle(request: RouteRequest) -> Value {
     };
     let mut candidates = score::evaluate(&request.pool, &context);
     if candidates.is_empty() {
-        return skip(&request, &envelope, "no_candidates");
+        return skip(request, &envelope, "no_candidates");
     }
     if mode == Mode::Escalate {
         rank_escalation(&mut candidates);
     }
 
-    let selection = pin::select(
-        &candidates,
-        &envelope,
-        &verdict,
-        &request.settings,
-        request.pin.as_ref(),
-        request.now_ms,
-        source,
-        mode,
-    );
-    decide(&request, &envelope, &verdict, selection, &policy)
+    let select = |pool: &[Candidate]| {
+        pin::select(
+            pool,
+            &envelope,
+            &verdict,
+            &request.settings,
+            request.pin.as_ref(),
+            request.now_ms,
+            source,
+            mode,
+        )
+    };
+    let mut baseline = select(&candidates);
+    let pre_adjustment = baseline.chosen.label();
+    let mut comparison = None;
+    let cache_mode = request.settings.economics["cacheProjection"].as_str();
+    if request.kind == "primary"
+        && mode == Mode::Decide
+        && request.settings.pin.mode != "switch"
+        && matches!(cache_mode, Some("active" | "observe"))
+    {
+        if let Some(incumbent) = request
+            .pin
+            .as_ref()
+            .and_then(|p| p.model.as_ref())
+            .and_then(|r| {
+                candidates
+                    .iter()
+                    .find(|c| c.model.reference().label() == r.label())
+            })
+        {
+            if let Some(challenger) = candidates.iter().find(|c| {
+                c.model.reference().label() == baseline.chosen.label()
+                    && !baseline.chosen.same_model(&incumbent.model.reference())
+            }) {
+                let price_driven = baseline.reason == "cheaper-model"
+                    || (baseline.reason == "better-model"
+                        && policy == "cost"
+                        && challenger.quality <= incumbent.quality
+                        && challenger.cost_usd < incumbent.cost_usd);
+                if price_driven && incumbent.quality >= incumbent.required {
+                    if let Some(mut report) = crate::cache::for_switch(
+                        request,
+                        &incumbent.model,
+                        &challenger.model,
+                        envelope.estimated_input_tokens,
+                        envelope.prompt_tokens,
+                    ) {
+                        let veto = report["clearsMargin"] == false;
+                        report["mode"] = json!(cache_mode);
+                        report["baseline"] = json!(baseline.chosen.label());
+                        report["proposed"] = json!(if veto {
+                            incumbent.model.reference().label()
+                        } else {
+                            baseline.chosen.label()
+                        });
+                        if veto && cache_mode == Some("active") {
+                            let mut kept = select(std::slice::from_ref(incumbent));
+                            kept.top = baseline.top;
+                            kept.reason = "switch-not-recovered".to_string();
+                            baseline = kept;
+                        }
+                        comparison = Some(report);
+                    }
+                }
+            }
+        }
+    }
+    if mode == Mode::Decide
+        && request.quota_evidence.is_object()
+        && matches!(
+            request.settings.economics["quotaPressure"].as_str(),
+            Some("active" | "observe")
+        )
+    {
+        let details = crate::quota::adjust(request, &mut candidates);
+        if details.as_object().is_some_and(|d| !d.is_empty()) {
+            candidates.sort_by(|l, r| r.score.total_cmp(&l.score));
+            let proposed = select(&candidates);
+            let active = request.settings.economics["quotaPressure"] == "active";
+            let mut report = json!({"windows":details,"mode":request.settings.economics["quotaPressure"],
+                "baseline":baseline.chosen.label(),"proposed":proposed.chosen.label()});
+            let applied =
+                if active && (comparison.is_none() || proposed.chosen.label() != pre_adjustment) {
+                    proposed
+                } else {
+                    baseline
+                };
+            report["applied"] = json!(applied.chosen.label());
+            let mut result = decide(request, &envelope, &verdict, applied, &policy);
+            result["log"]["quotaPressure"] = report;
+            if let Some(mut cache) = comparison {
+                cache["applied"] = result["log"]["chosen"].clone();
+                result["log"]["cacheProjection"] = cache;
+            }
+            return result;
+        }
+    }
+    let mut result = decide(request, &envelope, &verdict, baseline, &policy);
+    if let Some(mut cache) = comparison {
+        cache["applied"] = result["log"]["chosen"].clone();
+        result["log"]["cacheProjection"] = cache;
+    }
+    result
 }
 
 #[cfg(test)]

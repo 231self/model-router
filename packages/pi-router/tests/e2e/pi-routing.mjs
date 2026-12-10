@@ -29,6 +29,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { quotaFixture } from '../../../../scripts/test-support/quota-fixture.mjs'
 import { startPiMock } from "./lib/pi-mock.mjs"
 import { startStubJudge } from "../../../router/tests/e2e/lib/stub-judge.mjs"
 import { startDashboard, stopDashboard } from "@231self/routing-core/web.js"
@@ -81,6 +82,68 @@ function config({ pool, backup = null, tools = false, policy = "cost", overrides
 }
 
 const SCENARIOS = [
+  ...['active','observe','timeout','off'].map(probe=>({name:`planning-production-${probe}`,judge:true,verdict:{task:'plan',complexity:3,reasoningNeed:'high'},
+    cfg:{...config({pool:[MODEL_A,MODEL_B],overrides:{[MODEL_A]:{quality:0.92,cost:{input:0.2,output:0.8,cacheRead:0.05}},[MODEL_B]:{quality:0.99,cost:{input:8,output:16}}}}),
+      planningDelegate:{mode:probe==='timeout'?'active':probe,model:MODEL_B,maxExtraUsd:0.02,maxOutputTokens:64,cacheTtlMs:60000,timeoutMs:probe==='timeout'?300:8000}},
+    script:{[A]:[{...OK,usage:{prompt_tokens:16000,completion_tokens:1,total_tokens:16001,prompt_tokens_details:{cached_tokens:15000}}},OK],[B]:[probe==='timeout'?{type:'hang'}:{type:'text',content:'fixture-only planning advisory'}]},
+    prompts:['say ok','Design the database migration plan and review the rollout strategy'], check(o) {
+      const active=probe==='active', called=active || probe==='timeout'
+      if (probe==='timeout' && !o.analytics.some(r=>r.type==='delegate-outcome' && r.code==='timeout')) return ['timeout not recorded']
+      return o.shapes(A).map(s=>s.productionAdvisories).join(',')===(active?'0,1':'0,0') && o.chat(B)===Number(called) &&
+        (!called || (o.shapes(B)[0].outputLimit===64 && o.shapes(B)[0].toolCount===0 && o.shapes(B)[0].messageHashes.length===1)) &&
+        o.analytics.some(r=>r.planning?.recommend==='delegate')===(probe!=='off') && (!active || o.analytics.filter(r=>r.type==='delegate-usage').length===1) && o.cleanTranscript() ? [] : ['production planning contract mismatch']
+    },
+  })),
+  ...['timely','late-retry','late-cancel'].map(kind=>({
+    name:`planning-${kind}`, cfg:config({pool:[MODEL_A]}),
+    script:{[A]:kind==='late-retry'?[{type:'httpError',status:503,message:'temporarily unavailable'},OK]:[OK],
+      [B]:[{type:'text',content:'fixture-only planning advisory'}]},
+    ...(kind==='late-retry'?{prompt:'say ok'}:{prompts:['say ok','say ok again']}), check(o) {
+      const expected=kind==='timely'?'ok':kind==='late-retry'?'timeout':'cancelled'
+      const codes=o.probeEvents.map(e=>e.code ?? e.received)
+      const counts=o.shapes(A).map(r=>r.advisoryCount).join(',')
+      const expectedCounts=kind==='timely'?'1,0':kind==='late-retry'?'0,0':'0'
+      return codes.join(',')===(kind==='timely'?'true,ok':`${expected},true`) && counts===expectedCounts &&
+        o.chat(B)===1 && o.shapes(B)[0].outputLimit===17 && o.retried===(kind==='late-retry') && o.cleanTranscript() ? [] :
+        [`unexpected planner lifecycle: ${codes}; primary marker counts [${counts}]; retry ${o.retried}`]
+    },
+  })),
+  { name:'planning-cap', cfg:config({pool:[MODEL_A]}), script:{[A]:[OK],[B]:[OK]}, prompt:'say ok', check(o) {
+    const a=o.shapes(A), b=o.shapes(B)
+    return a.length===1 && b.length===1 && b[0].outputLimit===17 && b[0].toolCount===0 && a[0].outputLimit!==17 ? [] : ['delegate-only output cap not observed']
+  }},
+  { name:'planning-append', cfg:config({pool:[MODEL_A],tools:true}), script:{[A]:[TICK,OK,OK]}, prompts:['use count_once','continue'], check(o) {
+    return o.shapes(A).map(r=>r.advisoryCount).join(',')==='1,0,0' && o.toolTicks()===1 && o.chat(B)===0 && o.cleanTranscript() ? [] : ['advisory was not isolated to initial primary request']
+  }},
+  { name:'quota-retry-boundary', cfg:{ ...config({pool:[MODEL_A,MODEL_B],backup:MODEL_B,policy:'quality',
+      overrides:{[MODEL_A]:{quality:1},[MODEL_B]:{quality:0.7}}}),economics:{quotaPressure:'active',quota:{modelScopes:{[MODEL_A]:'a',[MODEL_B]:'b'}}} },
+    script:{[A]:[{type:'httpError',status:429,code:'insufficient_quota',message:'fixture rejection'}],[B]:[OK]},prompt:'say ok',check(o){
+      if (o.chat(B)>0) return o.chat(A)===1 && o.chat(B)===1 && o.trace.some(t=>t.reason==='retry' && t.kind==='backup') ? [] : ['unqualified quota backup']
+      o.note('No typed pre-output backup was dispatched on this Pi retry path; the ordinary host outcome was retained.')
+      return o.chat(A)>=1 && o.chat(A)<=2 && !o.trace.some(t=>t.kind==='backup')?[]:['unexpected quota retry count']
+    },
+  },
+  ...['observe','active'].map(mode => ({
+    name: `loop-${mode}`, prompts: ['say ok','continue'], toolError: true,
+    cfg: { ...config({pool:[MODEL_A,MODEL_B],tools:true,overrides:{
+      [MODEL_A]:{quality:0.91,cost:{input:0.01,output:0.02}},[MODEL_B]:{quality:0.99,cost:{input:5,output:10}} }}),
+      pin:{mode:'cache'}, loopEscalation:{mode} },
+    script:{[A]:[TICK,TICK,TICK,OK,OK],[B]:[OK]}, check(o) {
+      const expected = mode==='active'?MODEL_B:MODEL_A
+      const primary = o.analytics.filter(r=>r.type==='decision' && r.path==='core')
+      return [...(primary.length===2 && primary[0].chosen===MODEL_A && primary[1].chosen===expected?[]:['unexpected two-turn recovery decision']),
+        ...(o.toolTicks()===3 && o.chat(B)===Number(mode==='active') && o.chat(A)===4+Number(mode==='observe') ? [] : ['incorrect execution or dispatch count'])]
+    },
+  })),
+  ...['observe', 'active'].map(mode => ({
+    name: `quota-${mode}`,
+    cfg: { ...config({ pool: [MODEL_A, MODEL_B], policy: 'quality', overrides: { [MODEL_A]: { quality: 0.99 }, [MODEL_B]: { quality: 0.95 } } }), ...quotaFixture(mode, MODEL_A) },
+    script: { [A]: [OK], [B]: [OK] }, prompt: 'say ok', check(o) {
+      const record = o.analytics.find(r => r.type === 'decision')
+      return [...o.exitOk(), ...(record?.quotaProposed === MODEL_B && record.quota?.length ? [] : ['missing quota comparison']),
+        ...(o.chat(A) === Number(mode === 'observe') && o.chat(B) === Number(mode === 'active') ? [] : ['unexpected physical dispatch'])]
+    },
+  })),
   {
     name: "dispatch-a",
     cfg: config({ pool: [MODEL_A] }),
@@ -191,8 +254,17 @@ const SCENARIOS = [
       if (o.chat(B) !== 0) {
         failures.push(`providers switched after tool execution: mock-b received ${o.chat(B)} requests`)
       }
-      if (o.chat(A) > 2) {
+      const [first, next] = o.shapes(A)
+      if (o.chat(A) !== 2 || !next) {
         failures.push(`mock-a received ${o.chat(A)} requests, expected 2 (turn + tool follow-up)`)
+      } else {
+        if (next.calls.length !== 1 || next.results.length !== 1 || next.calls[0] !== next.results[0]) {
+          failures.push('tool continuation did not carry exactly one matched call and result')
+        }
+        if (first.toolCount < 1 || first.toolSchemaHash !== next.toolSchemaHash ||
+          first.messageHashes.some((hash, index) => next.messageHashes[index] !== hash)) {
+          failures.push('tool continuation changed the earlier context or tool schemas')
+        }
       }
       return failures
     },
@@ -336,9 +408,16 @@ async function runScenario(scenario, root) {
   }
   fs.writeFileSync(path.join(agentDir, "pi-router.json"), JSON.stringify(cfg, null, 2))
 
+  const cancelProbe = scenario.name === 'planning-late-cancel'
+  const retryProbe = scenario.name === 'planning-late-retry'
+  let releaseSide, abortRun
+  const gate = new Promise(resolve => { releaseSide = resolve })
   const mocks = {}
   for (const id of [A, B]) {
-    mocks[id] = await startPiMock({ script: scenario.script[id] ?? [] })
+    mocks[id] = await startPiMock({ script: scenario.script[id] ?? [],
+      gate:id===B ? scenario.delegateGate ?? ((cancelProbe || retryProbe) ? gate : undefined) : undefined,
+      onChat:()=>{ if (id===B) scenario.onDelegate?.(); if(id===B && cancelProbe) abortRun?.(); if(id===A && retryProbe) releaseSide() },
+    })
   }
   const traceFile = path.join(work, "trace.jsonl")
   const toolFile = path.join(work, "tool-ticks")
@@ -349,8 +428,7 @@ async function runScenario(scenario, root) {
   }
 
   const args = [
-    "-p",
-    scenario.prompt,
+    ...(scenario.prompts ? ['--mode','rpc'] : ['-p',scenario.prompt]),
     "--model",
     "router/auto",
     ...(scenario.discoverFixture ? [] : ["--no-extensions", "-e", FIXTURE]),
@@ -359,7 +437,7 @@ async function runScenario(scenario, root) {
     "--no-mcp",
     "--no-skills",
     "--no-prompt-templates",
-    "--no-session",
+    ...(scenario.name.startsWith('planning-') ? ['--session', path.join(work,'probe-session.jsonl')] : ['--no-session']),
     ...(cfg.tools ? ["--tools", "count_once"] : ["--no-tools"]),
   ]
   // Explicit env allowlist: no inherited API keys, no way to reach a paid
@@ -376,6 +454,9 @@ async function runScenario(scenario, root) {
     OMLX_ROUTER_STATE: path.join(work, "state"),
     PI_ROUTER_TRACE: traceFile,
     PI_TOOL_COUNTER: toolFile,
+    PI_PLANNING_PROBE: scenario.name,
+    PI_PROBE_EVENTS:path.join(work,'planning-events.jsonl'),
+    PI_FIXTURE_TOOL_ERROR: scenario.toolError ? '1' : '0',
     PI_MOCK_A_URL: mocks[A].url,
     PI_MOCK_B_URL: mocks[B].url,
   }
@@ -391,10 +472,25 @@ async function runScenario(scenario, root) {
       cwd: work,
       env,
       // pi blocks reading stdin when it is an open pipe — give it none.
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [scenario.prompts ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     })
     let runOutput = ""
-    child.stdout.on("data", (d) => (runOutput += d))
+    if (scenario.prompts) {
+      let at=0, buffer=''
+      const send = () => child.stdin.write(JSON.stringify({type:'prompt',message:scenario.prompts[at++]})+'\n')
+      abortRun = () => child.stdin.write(JSON.stringify({type:'abort'})+'\n')
+      child.stdin.on('error',()=>{})
+      child.stdout.on('data', d => {
+        buffer+=d.toString(); let newline
+        while ((newline=buffer.indexOf('\n'))>=0) {
+          const line=buffer.slice(0,newline); buffer=buffer.slice(newline+1)
+          let event; try {event=JSON.parse(line)} catch {continue}
+          if (event.type==='agent_end') {
+            if (at<scenario.prompts.length) { send(); if(cancelProbe) releaseSide() } else child.stdin.end()
+          }
+        }
+      }); send()
+    } else child.stdout.on("data", (d) => (runOutput += d))
     child.stderr.on("data", (d) => (runOutput += d))
     if (scenario.killAfterMs) {
       setTimeout(() => child.kill("SIGINT"), scenario.killAfterMs).unref()
@@ -406,6 +502,7 @@ async function runScenario(scenario, root) {
         resolve({ code, signal })
       })
     })
+    releaseSide()
     output += runOutput
     lastExit = exit
     runs.push({
@@ -441,7 +538,13 @@ async function runScenario(scenario, root) {
       }
     },
     chat: (id) => (id === A ? runs.at(-1).a : runs.at(-1).b),
+    cleanTranscript: () => {
+      const rows = readLines(path.join(work, 'probe-session.jsonl'))
+      return rows.some(r=>r.message?.role==='assistant') && !rows.some(r=>JSON.stringify(r).includes('fixture-only planning advisory'))
+    },
+    shapes: id => mocks[id].chatRequests().map(request => request.shape),
     trace: readLines(traceFile),
+    probeEvents:readLines(env.PI_PROBE_EVENTS),
     analytics: readLines(path.join(agentDir, "pi-router-decisions.jsonl")),
     turns: () => readLines(path.join(work, "state", "pi", "turns.jsonl")),
     retried: readLines(traceFile).some((t) => t.reason === "retry"),
@@ -481,6 +584,22 @@ for (const scenario of SCENARIOS) {
     const tail = output.trim().split("\n").slice(-12).map((l) => `    ${l}`).join("\n")
     if (tail) console.log(`  pi output:\n${tail}`)
   }
+}
+
+if (!only || only.has('planning-concurrent')) {
+  const base=SCENARIOS.find(s=>s.name==='planning-production-active')
+  let waiting=0, release, overlapped=false, expired=false
+  const gate=new Promise(r=>{release=r})
+  const timer=setTimeout(()=>{expired=true;release()},5000)
+  const runs=await Promise.all(['left','right'].map(side=>runScenario({...base,name:`planning-concurrent-${side}`,
+    delegateGate:gate,onDelegate(){if (++waiting===2 && !expired) {overlapped=true;release()}},
+    script:{...base.script,[B]:[{type:'text',content:`fixture-only planning advisory ${side}`}]},
+    check(o){return o.shapes(A).map(r=>r.concurrentAdvisory).join(',')===`,${side}` && o.chat(B)===1 && o.cleanTranscript()?[]:['incorrect session handoff']},
+  },root)))
+  clearTimeout(timer)
+  const failures=runs.flatMap(r=>r.failures)
+  if (!overlapped) failures.push('planner requests did not overlap')
+  results.push({failures});console.log(`${failures.length?'FAIL':'ok  '} planning-concurrent`,failures.join('; '))
 }
 
 const failed = results.filter((r) => r.failures.length > 0)

@@ -157,7 +157,7 @@ fn price_of(tier: &crate::types::CostTier) -> f64 {
 
 /// Price for `tokens` input, honouring context tiers and cache prices:
 /// `(input, output, cache_read, cache_write)`.
-fn price_at(model: &PoolModel, tokens: u64) -> (f64, f64, f64, f64) {
+pub(crate) fn price_at(model: &PoolModel, tokens: u64) -> (f64, f64, f64, f64) {
     let mut chosen: Option<&crate::types::CostTier> = None;
     for tier in &model.cost {
         match &tier.tier {
@@ -197,7 +197,7 @@ fn price_at(model: &PoolModel, tokens: u64) -> (f64, f64, f64, f64) {
 
 /// A misconfigured `pin.maxTurns` must not make scoring unbounded; the pin
 /// lifetime itself never needs a longer projection than this.
-const PROJECTION_HORIZON_CAP: u32 = 128;
+pub(crate) const PROJECTION_HORIZON_CAP: u32 = 128;
 
 /// The model's projected cost over the pin horizon, charging context debt.
 ///

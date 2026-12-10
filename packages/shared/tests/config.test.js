@@ -57,6 +57,20 @@ test("invalid JSON reports an error and keeps defaults without overwriting", () 
   expect(fs.readFileSync(file, "utf8")).toBe("{ nope")
 })
 
+test("independent modes retain the last good config on a bad update", () => {
+  const {env} = tempEnv()
+  const file = configPath(env)
+  fs.writeFileSync(file, JSON.stringify({ economics: { quotaPressure: "observe" }, loopEscalation: { mode: "active" } }))
+  const good = readConfig({env}).config
+  expect(good.economics).toEqual({ cacheProjection: "off", calibration: "off", quotaPressure: "observe" })
+  expect(good.planningDelegate.mode).toBe("off")
+  fs.writeFileSync(file, JSON.stringify({ economics: { cacheProjection: "unknown" } }))
+  expect(readConfig({env}).config).toEqual(good)
+  expect(readConfig({env}).error).toContain("economics.cacheProjection")
+  fs.rmSync(file)
+  expect(readConfig({env}).config.loopEscalation.mode).toBe("off")
+})
+
 test("mergeConfig is recursive and replaces arrays", () => {
   const merged = mergeConfig(
     { pool: { source: "favorites", models: ["a"] }, policy: "cost" },

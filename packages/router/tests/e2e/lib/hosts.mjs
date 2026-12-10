@@ -160,7 +160,7 @@ export function summariseExport(host, body) {
   }
 }
 
-export async function exportSession({ host, cwd, env, sessionID }) {
+export async function exportSession({ host, cwd, env, sessionID, marker }) {
   const bin = hostBinary(host)
   const cmd = host === "kilo" ? [bin, "export", sessionID] : [bin, "--standalone", "session", "export", sessionID]
   const result = await runProcess({ cmd, cwd, env, timeoutMs: 60_000 })
@@ -173,5 +173,7 @@ export async function exportSession({ host, cwd, env, sessionID }) {
   } catch (error) {
     throw new Error(`cannot parse ${cmd.join(" ")} output: ${error.message}; ${result.stdout.slice(0, 200)}`)
   }
-  return summariseExport(host, body)
+  const summary = summariseExport(host, body)
+  if (marker) summary.containsMarker = result.stdout.includes(marker)
+  return summary
 }

@@ -18,7 +18,7 @@
 import fs from "node:fs"
 import path from "node:path"
 
-import { DEFAULT_CONFIG, mergeConfig } from "@231self/opencode-shared/config.js"
+import { DEFAULT_CONFIG, mergeConfig, policyModeError } from "@231self/opencode-shared/config.js"
 import { writeJsonAtomic } from "@231self/opencode-shared/state.js"
 
 /** Pi's own defaults on top of the shared ones. */
@@ -118,15 +118,18 @@ export function readConfig({ env = process.env, force = false } = {}) {
   let error = null
   try {
     raw = JSON.parse(fs.readFileSync(file, "utf8"))
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) error = "invalid config: expected an object"
+    else error = policyModeError({ ...raw.settings, ...raw })
   } catch (cause) {
-    if (cause.code !== "ENOENT") error = `invalid config: ${cause.message}`
+    if (cause.code !== "ENOENT") error = "invalid config: cannot read JSON"
   }
 
-  if (error && cache.value) {
+  if (error && cache.value?.path === file) {
     // Keep routing on the last good config; the error rides along.
     const value = { ...cache.value, error }
     return value
   }
+  if (error) raw = {}
   const config = normalisePiConfig(raw)
   const value = {
     config,

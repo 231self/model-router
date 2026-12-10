@@ -9,6 +9,9 @@ export const DEFAULT_CONFIG = {
   policy: "cost",
   policyWeights: null,
   policyByClass: {},
+  economics: { cacheProjection: "off", quotaPressure: "off", calibration: "off" },
+  loopEscalation: { mode: "off" },
+  planningDelegate: { mode: "off" },
   pool: {
     source: "favorites",
     models: [],
@@ -165,6 +168,20 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value)
 }
 
+// Validate before hot reload. Report only the field name, never file contents.
+export function policyModeError(config) {
+  for (const [section, keys] of Object.entries({ economics: ["cacheProjection", "quotaPressure", "calibration"], loopEscalation: ["mode"], planningDelegate: ["mode"] })) {
+    if (!Object.hasOwn(config, section)) continue
+    if (!isPlainObject(config[section])) return `invalid config: ${section} must be an object`
+    for (const key of keys) {
+      if (Object.hasOwn(config[section], key) && !["off", "observe", "active"].includes(config[section][key])) {
+        return `invalid config: ${section}.${key} must be off, observe or active`
+      }
+    }
+  }
+  return null
+}
+
 /** Recursive merge where `override` wins; arrays and scalars replace. */
 export function mergeConfig(base, override) {
   if (!isPlainObject(override)) return override === undefined ? structuredClone(base) : override
@@ -176,6 +193,13 @@ export function mergeConfig(base, override) {
     out[key] = isPlainObject(value) && isPlainObject(out[key]) ? mergeConfig(out[key], value) : value
   }
   return out
+}
+
+const lastGood = new Map()
+function remember(file, config) {
+  lastGood.delete(file)
+  lastGood.set(file, structuredClone(config))
+  if (lastGood.size > 16) lastGood.delete(lastGood.keys().next().value)
 }
 
 /**
@@ -191,12 +215,16 @@ export function readConfig({ env = process.env, seed, write = true } = {}) {
   try {
     raw = JSON.parse(fs.readFileSync(file, "utf8"))
     existed = true
+    error = isPlainObject(raw) ? policyModeError(raw) : "invalid config: expected an object"
   } catch (cause) {
-    if (cause.code !== "ENOENT") error = `invalid config: ${cause.message}`
+    if (cause.code !== "ENOENT") error = "invalid config: cannot read JSON"
   }
 
-  if (!existed && !error) {
+  if (error) return { config: structuredClone(lastGood.get(file) ?? DEFAULT_CONFIG), path: file, existed, seeded: false, error }
+  if (!existed) {
     const config = mergeConfig(DEFAULT_CONFIG, seed ?? {})
+    const invalid = policyModeError(config)
+    if (invalid) return { config: structuredClone(DEFAULT_CONFIG), path: file, existed, seeded: false, error: invalid }
     if (write) {
       try {
         writeJsonAtomic(file, config)
@@ -204,10 +232,12 @@ export function readConfig({ env = process.env, seed, write = true } = {}) {
         error = `cannot write config: ${cause.message}`
       }
     }
+    if (!error) remember(file, config)
     return { config, path: file, existed: false, seeded: write && !error, error }
   }
 
   const config = mergeConfig(DEFAULT_CONFIG, isPlainObject(raw) ? raw : {})
+  remember(file, config)
   return { config, path: file, existed, seeded: false, error }
 }
 

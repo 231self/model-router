@@ -1,3 +1,4 @@
+import { normalizeCacheUsage } from "@231self/routing-core/cache-evidence.js"
 import { appendTurn, sessionHash } from "@231self/opencode-shared/state.js"
 
 export const TELEMETRY_EVENTS = [
@@ -50,9 +51,43 @@ export class Telemetry {
     if (!sessionID) return
     this.pending.set(String(sessionID), {
       ...info,
+      ambiguous: this.pending.has(String(sessionID)),
       at: Number(info.at) || Date.now(),
       chosen: modelRef(info.chosen) ?? info.chosen ?? null,
     })
+  }
+
+  invalidate(sessionID) {
+    const entry = this.pending.get(sessionID)
+    if (entry) entry.ambiguous = true
+  }
+
+  noteRequest(event) {
+    const pending = this.pending.get(event?.sessionID)
+    if (!pending?.trackPhysical || pending.ambiguous) return
+    if (pending.nextRequest) { pending.ambiguous = true; return }
+    pending.dispatchCount = (pending.dispatchCount ?? 0) + 1
+    pending.nextRequest = { primary: event.kind === 'primary', model: modelRef(event.model) }
+    pending.lastRequest = pending.nextRequest
+  }
+
+  retryAdmission(sessionID, model) {
+    const p = this.pending.get(sessionID), state = this.sessions.get(sessionID)
+    if (!p?.messageID || p.ambiguous || p !== state?.admission || p.dispatchCount !== 1 || p.toolStarted ||
+        !p.lastRequest?.primary || p.lastRequest.model !== modelRef(model) || state.steps.length > 1 ||
+        state.steps.some(step => step.firstTokenAt != null || step.finish === 'tool-calls')) return null
+    return p
+  }
+
+  toolStarted(sessionID) {
+    const p = this.pending.get(sessionID)
+    if (p) p.toolStarted = true
+  }
+
+  matchesTool(sessionID, messageID) {
+    const state = this.sessions.get(sessionID)
+    return Boolean(messageID && !state?.admission?.ambiguous && state?.admission === this.pending.get(sessionID) &&
+      state?.steps.some(s => s.primary && s.assistantMessageID === messageID && s.endedAt == null))
   }
 
   state(sessionID) {
@@ -79,6 +114,8 @@ export class Telemetry {
       const state = this.state(sessionID)
 
       if (type === "session.execution.started") {
+        if (state.executionStartedAt != null) this.invalidate(sessionID)
+        state.admission = this.pending.get(sessionID)
         state.executionStartedAt = created
         state.executionEndedAt = null
         state.steps = []
@@ -87,7 +124,14 @@ export class Telemetry {
       }
 
       if (type === "session.step.started") {
+        const admission = state.admission
+        const dispatch = admission?.nextRequest
+        if (admission) delete admission.nextRequest
+        const primary = Boolean(admission?.messageID && admission === this.pending.get(sessionID) && !admission.ambiguous &&
+          dispatch?.primary && dispatch.model && dispatch.model === modelRef(data.model) && data.assistantMessageID &&
+          !state.steps.some(step => step.assistantMessageID === data.assistantMessageID))
         state.steps.push({
+          primary,
           assistantMessageID: data.assistantMessageID ?? null,
           model: modelRef(data.model),
           agent: data.agent ?? null,
@@ -110,6 +154,7 @@ export class Telemetry {
       if (type === "session.step.ended") {
         const step = this.findStep(state, data.assistantMessageID)
         if (step) {
+          if (!data.assistantMessageID || step.endedAt != null) step.primary = false
           step.endedAt = created
           step.tokens = data.tokens ?? null
           step.cost = Number(data.cost) || 0
@@ -129,7 +174,7 @@ export class Telemetry {
   findStep(state, messageID) {
     if (messageID) {
       const found = state.steps.find((step) => step.assistantMessageID === messageID)
-      if (found) return found
+      return found ?? null
     }
     return state.steps.at(-1) ?? null
   }
@@ -173,6 +218,14 @@ export class Telemetry {
       steps: state.steps.length,
       tokens,
       cost: Math.round(cost * 1_000_000) / 1_000_000,
+    }
+    // An ambiguous execution can still contribute legacy timing, never cache
+    // evidence. Reject multi-attempt aggregates even if both used one model.
+    const [step] = state.steps
+    if (pending.cacheAccounting && state.admission === pending && !pending.ambiguous && !failure &&
+        state.steps.length === 1 && step?.primary && step.endedAt && step.finish === 'stop' && step.model === pending.chosen) {
+      record.cacheUsage = normalizeCacheUsage({ kind: 'physical-request', semantics: pending.cacheAccounting,
+        provenance: 'host', input: step.tokens?.input, read: step.tokens?.cache?.read, write: step.tokens?.cache?.write })
     }
     try {
       appendTurn(this.host, record, this.env)

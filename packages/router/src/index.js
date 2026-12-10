@@ -64,11 +64,13 @@ export default {
     await register("experimental.model.resolve", (event) => router.resolveModel(event))
     try {
       disposers.push(await ctx.tool.hook("execute.after", (event) => router.toolAfter(event)))
+      disposers.push(await ctx.tool.hook("execute.before", (event) => router.toolBefore(event)))
     } catch (cause) {
       coreError ??= `tool hook: ${cause?.message ?? cause}`
     }
 
     if (telemetry && ctx.event?.subscribe) {
+      await register('model.request', e => telemetry.noteRequest(e))
       const controller = new AbortController()
       void (async () => {
         try {

@@ -18,6 +18,27 @@ function event(type, created, data) {
   return { type, created, data }
 }
 
+test('only a unique successful matched primary step provides cache usage', () => {
+  const env = tempEnv()
+  const t = new Telemetry({ env })
+  const model = { providerID:'mock', id:'a' }
+  for (const scenario of ['matched','summary','wrong-model','retry','queued','compacted','unknown-id','failed']) {
+    const sessionID = scenario, msg = 'msg1'
+    const fire = (type, created, data={}) => t.handle(event(type,created,{sessionID,...data}))
+    const note = () => t.notePrompt(sessionID,{at:100,messageID:'user',chosen:model,trackPhysical:true,cacheAccounting:'disjoint'})
+    note(); fire('session.execution.started',110)
+    if (scenario==='queued') note()
+    t.noteRequest({ sessionID, kind:scenario==='summary'?'summary':'primary',model })
+    fire('session.step.started',120,{ assistantMessageID:msg,model:scenario==='wrong-model'?{...model,id:'b'}:model })
+    if (scenario==='compacted' || scenario==='retry') t.invalidate(sessionID)
+    fire('session.step.ended',130,{ assistantMessageID:scenario==='unknown-id'?'absent':msg,finish:'stop',tokens:{input:20000,cache:{read:75000,write:5000}} })
+    fire(scenario==='failed'?'session.execution.failed':'session.execution.succeeded',140)
+    const [record]=readTurns('opencode',1,env)
+    if (scenario==='matched') expect(record.cacheUsage?.readShare).toBe(0.75)
+    else expect(record.cacheUsage).toBeUndefined()
+  }
+})
+
 test("telemetry separates routing, judge, model, and tool time", () => {
   const env = tempEnv()
   const telemetry = new Telemetry({ host: "opencode", env })

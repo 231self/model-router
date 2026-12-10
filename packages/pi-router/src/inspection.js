@@ -12,6 +12,7 @@
  * from the `pi` turn log, decisions from this agent dir, the resolved pool
  * snapshot from the moment `/router web` ran.
  */
+import { cacheLine } from "@231self/routing-core/cache-evidence.js"
 import { spawn } from "node:child_process"
 
 import { POLICY_PRESETS } from "@231self/opencode-shared/config.js"
@@ -59,7 +60,8 @@ export function summarizeDecision(row) {
   const model = row.completion?.actual ?? row.chosen
   const detail = row.candidates.map(({ model, score }) => `${model}: ${score ?? "unknown"}`)
   return `${model ?? "unknown"} · ${row.reason ?? "unknown"} · judge ${row.judge}` +
-    (detail.length ? `\n  Scores: ${detail.join(", ")}` : "\n  Scores unavailable")
+    (detail.length ? `\n  Scores: ${detail.join(", ")}` : "\n  Scores unavailable") +
+    (row.cacheProjection ? `\n  ${cacheLine(row.cacheProjection)}` : "")
 }
 
 function refOf(entry) {
@@ -392,6 +394,10 @@ export function registerInspection(pi, runtime) {
               `class ${verdict.task} · complexity ${verdict.complexity} · context ${verdict.contextNeed} · reasoning ${verdict.reasoningNeed}`,
             )
           }
+          if (row.cacheProjection) lines.push(cacheLine(row.cacheProjection), `proposed: ${row.cacheProjection.proposed}`)
+          if (row.planning) lines.push(`planning: ${row.planning.outcome ?? row.planning.recommend} · ${row.planning.reason}`,
+            ...(row.planning.target ? [`delegate: ${row.planning.target} · output ${row.planning.usage?.output ?? '?'} tokens`] : []))
+          if (row.quota?.length) lines.push(...row.quota, `proposed: ${row.quotaProposed}`)
           if (row.estimatedInput != null) lines.push(`estimated input ${row.estimatedInput} tokens`)
           lines.push(
             row.candidates.length

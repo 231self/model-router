@@ -88,6 +88,20 @@ test("readConfig re-reads when the file changes — no restart, no force", () =>
   expect(explicitRefs(readConfig().config)).toEqual(["a/b", "c/d"])
 })
 
+test("invalid feature mode retains the Pi pool only for the same file", () => {
+  write({ settings: { economics: { calibration: "observe" } }, models: ["a/b"] })
+  const good = readConfig().config
+  expect(good.economics.calibration).toBe("observe")
+  fs.writeFileSync(configPath(), JSON.stringify({ planningDelegate: { mode: "broken" } }))
+  expect(readConfig({ force: true }).config).toEqual(good)
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "pi-router-other-"))
+  try {
+    const env = { PI_CODING_AGENT_DIR: other }
+    fs.writeFileSync(configPath(env), "{")
+    expect(explicitRefs(readConfig({ env }).config)).toEqual([])
+  } finally { fs.rmSync(other, { recursive: true, force: true }) }
+})
+
 test("an invalid file keeps the last good config and reports the error", () => {
   write({ models: ["a/b"] })
   expect(explicitRefs(readConfig().config)).toEqual(["a/b"]) // prime the cache with the good parse

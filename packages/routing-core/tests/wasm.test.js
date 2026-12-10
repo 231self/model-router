@@ -1,6 +1,16 @@
 import { expect, test } from "bun:test"
 
-import { callApi, loadCore } from "../src/wasm.js"
+import { callApi, discoverCapabilities, loadCore } from "../src/wasm.js"
+
+test("capability probe is inert on old ABI-1 responses", () => {
+  for (const action of ["skip", "decide", "need_judge"]) {
+    const capabilities = discoverCapabilities(request => {
+      expect(request.pool).toEqual([])
+      return { abi: 1, action, cacheCompare: 1 }
+    })
+    expect(capabilities.cacheCompare).toBe(false)
+  }
+})
 
 test("core loads with ABI 1", async () => {
   const core = await loadCore()

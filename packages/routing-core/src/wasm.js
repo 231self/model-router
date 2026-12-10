@@ -78,6 +78,25 @@ export class CoreError extends Error {
  * The module has no imports; requests are JSON strings copied through the
  * exported alloc/result buffers. Every call returns plain JSON.
  */
+// An ABI-1 core predating capability discovery sees an empty pool and skips.
+// Never probe with a real turn: even an unexpected answer cannot emit a pin,
+// schedule a judge call or touch persisted state here.
+export function discoverCapabilities(route) {
+  const answer = route({ abi: ABI_VERSION, kind: "capabilities", pool: [] })
+  const valid = answer?.abi === ABI_VERSION && answer.action === "capabilities"
+  return Object.freeze(Object.fromEntries(["cacheCompare", "quotaScoring", "qualifiedRecovery"].map(name => [name,valid && answer[name] === 1])))
+}
+
+export function supportedConfig(config, core) {
+  let effective = config
+  for (const [section, field, capability] of [['economics','cacheProjection','cacheCompare'], ['economics','quotaPressure','quotaScoring'], ['loopEscalation','mode','qualifiedRecovery']]) {
+    if (['observe','active'].includes(config[section]?.[field]) && !core?.capabilities?.[capability]) {
+      effective = { ...effective, [section]: { ...effective[section], [field]: 'off' } }
+    }
+  }
+  return effective
+}
+
 export async function loadCore({ wasmPath = DEFAULT_WASM_PATH } = {}) {
   let bytes
   try {
@@ -106,9 +125,11 @@ export async function loadCore({ wasmPath = DEFAULT_WASM_PATH } = {}) {
     return callApi(api, name, input)
   }
 
+  const route = input => call("route", input)
+  const capabilities = discoverCapabilities(route)
   return {
-    abi,
-    path: wasmPath,
-    route: (input) => call("route", input),
+    abi, path: wasmPath, route, capabilities,
+    compareCache: input => capabilities.cacheCompare
+      ? route({ ...input, abi, kind: "cache.compare" }).estimate ?? null : null,
   }
 }

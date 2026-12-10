@@ -75,6 +75,8 @@ function pickCandidates(list) {
 }
 
 /** The fields one decision may contribute to any response. */
+import { cacheReport } from './cache-evidence.js'
+
 function pickDecision(decision) {
   return {
     ts: Number(decision?.ts) || 0,
@@ -93,6 +95,7 @@ function pickDecision(decision) {
     routeMs: Number(decision?.routeMs ?? decision?.timing?.routeMs) || 0,
     estimatedInput: Number(decision?.estimatedInput) || null,
     candidates: pickCandidates(decision?.candidates ?? decision?.top),
+    ...(decision?.cacheProjection ? { cacheProjection: cacheReport(decision.cacheProjection) } : {}),
   }
 }
 

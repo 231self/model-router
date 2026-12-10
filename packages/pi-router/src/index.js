@@ -50,7 +50,7 @@ import {
   toPiResult,
 } from "./adapter.js"
 import { Judge } from "@231self/routing-core/judge.js"
-import { loadCore } from "@231self/routing-core/wasm.js"
+import { loadCore, supportedConfig } from "@231self/routing-core/wasm.js"
 import { refreshPricingIfStale } from "@231self/routing-core/pricing.js"
 import { loadQualityScores, refreshQualityIfStale } from "@231self/routing-core/quality.js"
 import {
@@ -108,6 +108,10 @@ function firstAvailable(ctx) {
     : null
 }
 
+import { ExhaustedScopes, quotaRejection, scopedBackup } from "@231self/routing-core/quota-retry.js"
+import { planningDispatch, preparePlanning, verifiedPlanningHost } from './planning.js'
+import { ToolStreak } from "@231self/routing-core/tool-streak.js"
+
 export default async function (pi) {
   const env = process.env
   let current = readConfig({ env })
@@ -115,12 +119,35 @@ export default async function (pi) {
   let judge = null
   let judgeKey = null
   let lastNotified = null
+  let planningHost
   let catalogRefs = []
   let poolRefs = []
 
   const core = await loadCore()
   const diagnostics = decisionStore(agentDir())
+  const measuredWarm = new Map()
+  const planner = planningDispatch(event => observe(() => diagnostics.append({...event,at:Date.now()})))
+  pi.on('before_provider_request', (event,ctx) => planner.outgoing(event,ctx,sessionKey(ctx), ticket => {
+    const config=sync().config
+    return config===ticket.config && config.enabled!==false && config.planningDelegate?.mode==='active'
+  }))
   const completions = completionTracker(diagnostics.append)
+  const exhausted = new ExhaustedScopes()
+  let streak = new ToolStreak()
+  const tracking = new Set()
+  const resetRun = key => { tracking.delete(key); streak.reset(key) }
+  for (const boundary of ['session_start', 'session_tree', 'session_before_fork', 'session_before_switch', 'session_compact', 'session_shutdown']) {
+    pi.on(boundary, (_event,ctx) => { tracking.clear(); streak = new ToolStreak(); planner.clear(sessionKey(ctx)); measuredWarm.delete(sessionKey(ctx)); completions.reset(sessionKey(ctx)) })
+  }
+  pi.on('tool_execution_start', (e, ctx) => {
+    const key = sessionKey(ctx)
+    if (tracking.has(key) && !e.parentToolCallId) streak.start(key, e.toolCallId, e.toolName, e.args, Date.now())
+  })
+  pi.on('tool_execution_end', (e, ctx) => {
+    const key = sessionKey(ctx)
+    if (tracking.has(key) && !e.parentToolCallId) streak.finish(key, e.toolCallId,
+      { executed: Number.isFinite(e.durationMs) && e.durationMs >= 0, failed: e.isError }, Date.now())
+  })
   const telemetry = new TurnRecorder({
     host: "pi",
     env,
@@ -141,6 +168,7 @@ export default async function (pi) {
     if (next.config !== current.config) {
       inputs = { at: 0, prices: null, scores: null, turns: null }
       telemetry.enabled = next.config.telemetry?.enabled !== false
+      if (next.config.loopEscalation?.mode !== current.config.loopEscalation?.mode) { tracking.clear(); streak = new ToolStreak() }
     }
     current = next
     const config = next.config
@@ -266,6 +294,8 @@ export default async function (pi) {
   })
   pi.on("agent_end", (_event, ctx) => {
     const session = sessionKey(ctx)
+    tracking.delete(session)
+    planner.clear(session)
     observe(() => completions.reset(session))
     observe(() => telemetry.finish(session))
   })
@@ -278,7 +308,14 @@ export default async function (pi) {
   pi.on("message_end", (event, ctx) => {
     const session = sessionKey(ctx)
     const message = event?.message
-    observe(() => completions.end(session, message))
+    if (message?.role === 'assistant' && ['aborted', 'error'].includes(message.stopReason)) resetRun(session)
+    observe(() => {
+      const matched=completions.end(session,message)
+      if (matched && ['observe','active'].includes(current.config.planningDelegate?.mode)) {
+        if (measuredWarm.size>=64) measuredWarm.delete(measuredWarm.keys().next().value)
+        measuredWarm.set(session,matched)
+      }
+    })
     if (message?.role === "assistant") observe(() => telemetry.stepEnd(session, message))
     if (message?.role !== "assistant" || message.stopReason !== "error") return
     const text = guardErrorFromStream(message.errorMessage ?? "")
@@ -318,11 +355,29 @@ export default async function (pi) {
     thinkingLevels: current.config.thinkingLevels ?? ["low", "medium", "high"],
     async route(request, ctx) {
       const start = performance.now()
-      const { config } = sync()
+      const measured=measuredWarm.get(sessionKey(ctx))
+      measuredWarm.delete(sessionKey(ctx))
+      planner.clear(sessionKey(ctx))
+      const sourceConfig = sync().config
+      const config = supportedConfig(sourceConfig, core)
       noteCatalog(ctx)
       const backup = parseRef(config.backup)
       const fallback = parseRef(config.default) ?? firstRef(config)
-      const plan = planRoute({ request, state: request.state ?? {}, config: { backup } })
+      const quotaMode = config.economics?.quotaPressure
+      let armed=null
+      const admitted = config.planningDelegate?.mode==='active' && request.reason==='user' && sessionKey(ctx)
+        ? planner.admit(sessionKey(ctx)) : null
+      let quotaBackupEligible = false
+      if (quotaMode === 'active' && request.reason === 'retry' && quotaRejection(request.failed?.error ?? request.failed?.message?.error)) {
+        const failed = request.failed?.model
+        const from = { providerID: failed?.providerID ?? failed?.provider, id: failed?.id }
+        if (modelLabel(from) === modelLabel(request.state?.current)) {
+          exhausted.block(config,from,Date.now())
+          const eligible = buildPool(ctx,config).pool.map(m => ({ providerID:m.providerID,id:m.modelID,variant:m.variant }))
+          quotaBackupEligible = scopedBackup(config,from,backup,eligible) && !exhausted.blocked(config,backup,Date.now())
+        }
+      }
+      const plan = planRoute({ request, state: request.state ?? {}, config: { backup, quotaMode, quotaBackupEligible } })
       const done = (out, ref, detail = {}) => {
         trace({
           reason: request.reason,
@@ -337,7 +392,9 @@ export default async function (pi) {
             routeMs: Math.round(performance.now() - start), ...detail,
           })
           diagnostics.append(record)
-          completions.dispatch(record)
+          if (armed && admitted?.() && !request.signal?.aborted) planner.arm({...armed,id:record.id,version:record.version})
+          completions.dispatch(record, ['observe','active'].includes(config.economics?.cacheProjection)
+            ? config.economics?.cacheAccounting?.[record.chosen] ?? 'unknown' : null)
         })
         return out
       }
@@ -408,7 +465,20 @@ export default async function (pi) {
         throw new Error(`router/auto pool matches no available model${detail}`)
       }
 
+      if (quotaMode === 'active' && !plan.state?.pin?.forced) {
+        pool = pool.filter(m => !exhausted.blocked(config,{providerID:m.providerID,id:m.modelID},Date.now()))
+        if (!pool.length) throw new Error('router/auto: all eligible billing scopes are exhausted')
+      }
       const signals = extractTurnSignals(request.messages ?? [])
+      const scope = sessionKey(ctx)
+      if (scope && ['observe', 'active'].includes(config.loopEscalation?.mode)) {
+        const failures = streak.consume(scope, Date.now())
+        // A new task must not inherit the last run's failures. Only an explicit
+        // continuation gets the one-shot signal. Pi tool continuations stay sticky.
+        if (/^(continue|try again|retry)[.!]?$/i.test(signals.promptText.trim())) signals.recoveryFailures = failures
+        if (tracking.size >= 128) resetRun(tracking.values().next().value)
+        tracking.add(scope)
+      }
       const input = signals.promptTokens + signals.lastContextTokens
       trace({ phase: "estimate", input, promptTokens: signals.promptTokens, contextTokens: signals.lastContextTokens })
       const learned = readLearned()
@@ -435,6 +505,10 @@ export default async function (pi) {
         nowMs: Date.now(),
         judgeAvailable: judgeEnabled,
       })
+      if (['active','observe'].includes(config.planningDelegate?.mode)) planningHost ??= verifiedPlanningHost()
+      const ticket = planningHost
+        ? preparePlanning({request,config,pool,coreRequest,ctx,scope,measured}) : null
+      if (ticket) coreRequest.planningEvidence = ticket.evidence
       let coreMs = 0
       let coreStarted = performance.now()
       let result = core.route(coreRequest)
@@ -466,6 +540,7 @@ export default async function (pi) {
         coreMs += performance.now() - coreStarted
       }
 
+      if (result.planning) trace({phase:'planning',reason:result.planning.reason,recommend:result.planning.recommend})
       const out = toPiResult({
         result,
         state: plan.state,
@@ -474,6 +549,12 @@ export default async function (pi) {
       })
       const target = resolve(ctx, out.ref) ?? resolve(ctx, fallback) ?? firstAvailable(ctx)
       if (!target) throw new Error("router/auto core decision matched no available model")
+      // The outgoing hook cannot switch the primary on failure. Only arm
+      // when the ordinary fallback is already the eligible pinned model.
+      if (ticket && result.planning?.mode==='active' && result.planning.recommend==='delegate' &&
+          result.planning.primary===label(target.model) && result.planning.target===label(ticket.tm)) {
+        armed={...ticket,config:sourceConfig}
+      }
       lastTurn.set(label(out.ref), { input, at: Date.now() })
       trace({ phase: "judge", used: judgeOutcome === "fresh" })
       observe(() =>

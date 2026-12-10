@@ -29,8 +29,9 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { buildArgs, exportSession, hostBinary, hostVersion, makeEnv, parseSessionIDs, runProcess } from "./lib/hosts.mjs"
+import { buildArgs, exportSession, hostBinary, hostVersion, parseSessionIDs, runProcess } from "./lib/hosts.mjs"
 import { startMockProvider } from "./lib/mock-providers.mjs"
+import { quotaFixture } from '../../../../scripts/test-support/quota-fixture.mjs'
 import { readProbeLog, writeProbePlugin } from "./lib/probe-plugin.mjs"
 import { startStubJudge } from "./lib/stub-judge.mjs"
 
@@ -85,11 +86,69 @@ function routerConfig({ pool, stubUrl, quality, opts }) {
     quality: { source: "manual", overrides: quality },
     failover: { retryDelayMs: 200, serverCooldownMs: opts?.serverCooldownMs ?? 60000 },
     pin: { switchThreshold: 0.12, cacheHitRatio: 0.8 },
+    ...(opts?.loopMode ? {loopEscalation:{mode:opts.loopMode},limits:{allowLocalForComplexity:5},pin:{mode:'cache'},policyWeights:{quality:0,cost:0,latency:1},latency:{overrides:{[MIMO]:10,[FLASH]:4900}}} : {}),
+    ...(opts?.quotaMode ? quotaFixture(opts.quotaMode, MIMO) : {}),
+    ...(opts?.quotaBackup ? { economics: { quotaPressure: 'active', quota: { backup: opts.quotaBackup, modelScopes: { [MIMO]:'account-a',[opts.quotaBackup]:'account-b' } } } } : {}),
     telemetry: { enabled: true },
   }
 }
 
 const SCENARIOS = [
+  ...['off','observe','active'].map(mode=>({id:`loop-${mode}`, keepServer:true, pool:[MIMO,FLASH], quality:{[MIMO]:0.91,[FLASH]:0.99},
+    routerOpts:{loopMode:mode}, providers:{[A]:{models:['mimo-v2.6-pro'],fail:({body})=>body.messages?.filter(m=>m.role==='tool').length<3 ? {tool:'read',args:{filePath:'./missing-test-fixture.txt'}}:null},[B]:{models:['deepseek-flash']}},
+    steps:[{prompt:'say ok'},{prompt:'continue',sameSession:true}], check(ctx){
+      const report=ctx.decisions.find(d=>d.loopRecovery)?.loopRecovery
+      const toolCalls=ctx.probe.filter(e=>e.hook==='execute.after')
+      // The existing OpenCode name-only counter already escalates here. Off
+      // and observe must agree; only active may apply the qualified detector.
+      const last = ctx.decisions.at(-1)
+      if(toolCalls.length!==3 || (mode==='off' ? report!=null : report?.proposed!==FLASH)) return ['incorrect executed-tool evidence']
+      if(last?.source!==(mode==='active'?'qualified-recovery':'escalation')) return ['unexpected escalation source']
+      return ctx.assistant.at(-1)===FLASH?[]:['unexpected next-user model']
+    },
+  })),
+  ...[MIMO_FLASH,FLASH].map(backup => ({ id: backup===FLASH?'quota-cross-retry':'quota-same-retry',
+    pool:[MIMO,backup], quality:{ [MIMO]:1,[backup]:0.7 },routerOpts:{quotaBackup:backup},
+    providers:{ [A]:{models:backup===FLASH?['mimo-v2.6-pro']:['mimo-v2.6-pro','mimo-v2.6-flash'],
+      fail:({model})=>model==='mimo-v2.6-pro'?{status:429,code:'insufficient_quota',message:'insufficient quota'}:null},
+      ...(backup===FLASH?{[B]:{models:['deepseek-flash']}}:{}) },steps:[{prompt:'say ok'}], check(ctx){
+      const requests=Object.values(ctx.mocks).flatMap(m=>m.requests.filter(r=>r.path.endsWith('/chat/completions')))
+      return requests.length===2 && ctx.assistant.includes(backup)?[]:[`expected one rejected request and one delivered backup; saw ${requests.length}`]
+    },
+  })),
+  { id:'planning-cap', pool:[MIMO], quality:{[MIMO]:1}, providers:{[A]:{models:['mimo-v2.6-pro']},[B]:{models:['deepseek-flash']}}, steps:[{prompt:'say ok'}], check(ctx) {
+    const shapes = id => ctx.mocks[id].requests.filter(r=>r.path.endsWith('/chat/completions')).map(r=>r.shape)
+    const a=shapes(A), b=shapes(B)
+    // OpenCode 2.4.1: transient generation reaches B but bypasses the
+    // session HTTP hook. Fail on contract drift so a new capability is noticed.
+    return a.length===1 && a[0].outputLimit===8192 && b.length===1 && b[0].outputLimit===null && b[0].toolCount===0 &&
+      ctx.probe.some(e=>e.hook==='side-complete') && !ctx.probe.some(e=>e.hook==='delegate-http') ? [] : ['transient generation cap boundary changed']
+  }},
+  { id:'planning-append', pool:[MIMO], quality:{[MIMO]:1}, providers:{[A]:{models:['mimo-v2.6-pro'],fail:({body})=> !body.messages.some(m=>m.role==='tool') ? {tool:'read',args:{filePath:'./missing-test-fixture.txt'}} : null}}, steps:[{prompt:'Check the missing fixture'}], check(ctx) {
+    const shapes=ctx.mocks[A].requests.filter(r=>r.path.endsWith('/chat/completions')).map(r=>r.shape)
+    return shapes.map(r=>r.advisoryCount).join(',')==='1,0' && shapes[1].results.length===1 ? [] : ['advisory not isolated to initial primary request']
+  }},
+  { id: 'tool-contract', pool: [MIMO], quality: { [MIMO]: 1 }, providers: {
+      [A]: { models: ['mimo-v2.6-pro'], fail: ({body}) => !body.messages?.some(m => m.role === 'tool')
+        ? { tool: 'read', args: { filePath: './missing-test-fixture.txt' } } : null },
+    }, steps: [{ prompt: 'Check the missing fixture' }], check(ctx) {
+      const reqs = ctx.mocks[A].requests.filter(r => r.path.endsWith('/chat/completions'))
+      if (reqs.length !== 2 || reqs[1].shape.calls.length !== 1 || reqs[1].shape.calls[0] !== reqs[1].shape.results[0]) return ['expected one read and one matched tool result']
+      const events = ctx.probe.filter(e => e.hook === 'execute.after')
+      return events.length === 1 ? [] : ['missing executed tool hook']
+    },
+  },
+  ...['observe', 'active'].map(mode => ({
+    id: `quota-${mode}`, pool: [MIMO, FLASH], quality: { [MIMO]: 0.99, [FLASH]: 0.95 },
+    routerOpts: { quotaMode: mode }, providers: {
+      [A]: { models: ['mimo-v2.6-pro'] }, [B]: { models: ['deepseek-flash'] },
+    }, steps: [{ prompt: 'say ok' }], check(ctx) {
+      const report = ctx.decisions.find(d => d.quotaPressure)?.quotaPressure
+      const wanted = mode === 'active' ? FLASH : MIMO
+      if (report?.proposed !== FLASH || report.baseline !== MIMO || report.applied !== wanted) return ['unexpected quota comparison']
+      return ctx.assistant.includes(wanted) ? [] : ['quota decision not applied at dispatch']
+    },
+  })),
   {
     id: "cross-provider",
     pool: [MIMO, FLASH],
@@ -128,6 +187,12 @@ const SCENARIOS = [
       if (!a.some((r) => r.model === "mimo-v2.6-flash" && r.status === 200)) {
         return ["the same-provider fallback never received a request"]
       }
+      const rejected = a.find(r => r.model === 'mimo-v2.6-pro' && r.status === 500).shape
+      const served = a.find(r => r.model === 'mimo-v2.6-flash' && r.status === 200).shape
+      // The V2 host can rebuild its system message for the replacement model.
+      // A delivered retry is not proof of cache-prefix compatibility.
+      if (!rejected.userHashes.length || JSON.stringify(rejected.userHashes) !== JSON.stringify(served.userHashes) ||
+        rejected.toolSchemaHash !== served.toolSchemaHash) return ['same-provider retry lost the user request or changed tools']
       if (!ctx.assistant.includes(MIMO_FLASH)) return [`assistant models lack ${MIMO_FLASH}`]
       return []
     },
@@ -346,6 +411,7 @@ async function runScenario(scenario, { root, keep, packageRoot }) {
   }
 
   const failures = []
+  let privateServer = null
   const exitCodes = []
   let sessionID = null
   const assistant = []
@@ -373,13 +439,32 @@ async function runScenario(scenario, { root, keep, packageRoot }) {
     const configPath = path.join(work, "router-config.json")
     fs.writeFileSync(configPath, JSON.stringify(routerConfig({ pool: scenario.pool, stubUrl: stub.url, quality: scenario.quality, opts: scenario.routerOpts }), null, 2))
 
-    const env = makeEnv({ configPath, statePath: state })
+    // Unlike the separately opt-in paid prompt suite, these providers are all
+    // loopback fixtures. Do not hand the child the caller's HOME or credentials.
+    const env = { HOME: work, PATH: process.env.PATH, TMPDIR: os.tmpdir(),
+      OMLX_ROUTER_CONFIG: configPath, OMLX_ROUTER_STATE: state,
+      OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_MODELS_FETCH: '1' }
     env.OMLX_E2E_PROBE_OUT = probeFile
+    env.OMLX_PLANNING_PROBE = scenario.id
     env.XDG_DATA_HOME = path.join(xdg, "data")
     env.XDG_CONFIG_HOME = path.join(xdg, "config")
     env.XDG_CACHE_HOME = path.join(xdg, "cache")
     env.XDG_STATE_HOME = path.join(xdg, "state")
 
+    let serverUrl = null
+    if (scenario.keepServer) {
+      env.OPENCODE_PASSWORD = crypto.randomUUID()
+      privateServer = Bun.spawn([hostBinary('opencode'),'serve','--hostname','127.0.0.1','--port','0'],{cwd:workspace,env,stdout:'pipe',stderr:'ignore'})
+      const reader=privateServer.stdout.getReader(), deadline=AbortSignal.timeout(15000)
+      let line=''
+      while(!serverUrl) {
+        const read=await Promise.race([reader.read(),new Promise((_,reject)=>deadline.addEventListener('abort',()=>reject(new Error('private host startup timed out')),{once:true}))])
+        if(read.done) throw new Error('private host closed during startup')
+        line+=new TextDecoder().decode(read.value)
+        serverUrl=line.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]
+      }
+      reader.releaseLock()
+    }
     let stepIndex = 0
     for (const step of scenario.steps) {
       const args = buildArgs("opencode", {
@@ -387,6 +472,7 @@ async function runScenario(scenario, { root, keep, packageRoot }) {
         sessionID: step.sameSession ? sessionID : null,
         title: step.sameSession ? undefined : `failover-${scenario.id}`,
       })
+      if(serverUrl) args.splice(0,1,'--server',serverUrl)
       const result = await runProcess({ cmd: [hostBinary("opencode"), ...args], cwd: workspace, env, timeoutMs: 120000 })
       exitCodes.push(result.code)
       stepIndex += 1
@@ -404,7 +490,9 @@ async function runScenario(scenario, { root, keep, packageRoot }) {
     }
 
     if (sessionID) {
-      const summary = await exportSession({ host: "opencode", cwd: workspace, env, sessionID })
+      const marker = scenario.id === 'planning-append' ? 'fixture-only planning advisory' : undefined
+      const summary = await exportSession({ host: "opencode", cwd: workspace, env, sessionID, marker })
+      if (summary.containsMarker) failures.push('request-only advisory persisted in session export')
       assistant.push(...(summary.assistantModels ?? []).map((m) => `${m.providerID}/${m.id}`))
       sessionModel = summary.sessionModel ? `${summary.sessionModel.providerID}/${summary.sessionModel.id}` : null
     } else {
@@ -428,6 +516,7 @@ async function runScenario(scenario, { root, keep, packageRoot }) {
   } catch (error) {
     failures.push(String(error?.message ?? error))
   } finally {
+    if(privateServer) {privateServer.kill(); await privateServer.exited}
     await Promise.all(Object.values(mocks).map((m) => m.close()))
     await stub.close?.()
     if (!keep) fs.rmSync(work, { recursive: true, force: true })

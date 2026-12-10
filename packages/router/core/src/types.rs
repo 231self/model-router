@@ -8,6 +8,10 @@ pub struct RouteRequest {
     pub now_ms: f64,
     pub host: String,
     pub kind: String,
+    pub projection: Option<crate::cache::Comparison>,
+    pub quota_evidence: serde_json::Value,
+    pub cache_snapshot: serde_json::Value,
+    pub planning_evidence: serde_json::Value,
     pub role: String,
     pub session: SessionInfo,
     pub turn: TurnInfo,
@@ -39,6 +43,7 @@ pub struct TurnInfo {
     pub images: u32,
     pub last_context_tokens: u64,
     pub tool_failures: u32,
+    pub recovery_failures: u32,
     pub turn_class_hint: Option<String>,
 }
 
@@ -147,6 +152,9 @@ pub struct WeightOverride {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    pub economics: serde_json::Value,
+    pub loop_escalation: serde_json::Value,
+    pub planning_delegate: serde_json::Value,
     pub enabled: bool,
     pub policy: String,
     pub policy_weights: Option<WeightOverride>,
@@ -164,6 +172,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             enabled: true,
+            economics: serde_json::Value::Null,
+            loop_escalation: serde_json::Value::Null,
+            planning_delegate: serde_json::Value::Null,
             policy: "cost".to_string(),
             policy_weights: None,
             policy_by_class: std::collections::BTreeMap::new(),
