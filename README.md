@@ -45,8 +45,10 @@ can't tell which host I mean, ask me. Configure only that host.
    If missing, use `pi install npm:@231self/pi-model-router` for Pi or
    `opencode plugin add @231self/opencode-router` for OpenCode. Don't install both.
 3. List my available provider/model IDs. Ask which models to allow, which policy
-   I prefer, and whether I have a local judge. Show the proposed settings before
-   applying them. Preserve my other settings and don't ask me to paste API keys.
+   I prefer, and whether to use the local judge. For Pi, expect an OpenAI-compatible
+   server at http://127.0.0.1:1234/v1 with judge.model set to "auto" in pi-router.json.
+   The judge is separate from the pool; don't create a Pi provider for it.
+   Show the proposed settings before applying them. Preserve my other settings and don't ask me to paste API keys.
 4. Tell me when to run /reload in Pi or relaunch the OpenCode TUI. Don't close
    my session for me. In Pi, help me select router/auto; verify the approved pool
    with /router pool and /router status. In OpenCode, verify it in the /router menu.

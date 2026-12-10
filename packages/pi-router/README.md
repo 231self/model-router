@@ -100,7 +100,10 @@ want the router to choose from, using the IDs shown by `pi --list-models`:
 - `backup` is tried only when Pi surfaces an eligible retry.
 - `policy` is `cost` (the default), `quality`, or `latency` — change it
   live with `/router policy`.
-- `judge` is the local classifier (for example oMLX). It is disabled for
+- `judge` is the local classifier. The expected setup is an OpenAI-compatible
+  server at `http://127.0.0.1:1234/v1` and `model: "auto"`. The router discovers
+  the model from `/v1/models`; it does not need a Pi `models.json` entry or a
+  slot in the answering pool. The judge is disabled for
   non-loopback URLs, and routing continues if it fails or times out.
 - `pricing`, `quality`, `billing`, `pin`, and `limits` use the same keys
   as the OpenCode plugin ([`docs/configuration.md`](../../docs/configuration.md)):
