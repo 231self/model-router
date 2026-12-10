@@ -50,8 +50,9 @@ can't tell which host I mean, ask me. Configure only that host.
    The judge is separate from the pool; don't create a Pi provider for it.
    Show the proposed settings before applying them. Preserve my other settings and don't ask me to paste API keys.
 4. Tell me when to run /reload in Pi or relaunch the OpenCode TUI. Don't close
-   my session for me. In Pi, help me select router/auto; verify the approved pool
-   with /router pool and /router status. In OpenCode, verify it in the /router menu.
+   my session for me. In Pi, verify `pi --list-models router` lists `router  auto`.
+   Open /model; if scoped, press Tab for all models, then select router/auto.
+   Verify the approved answering pool with /router pool and /router status. In OpenCode, verify it in the /router menu.
 5. After my next normal turn, show me how to use /router explain to check which
    model answered. Don't send a paid test request just to verify setup.
 ```
