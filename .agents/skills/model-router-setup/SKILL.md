@@ -12,10 +12,10 @@ Before changing configuration, show the proposed pool and settings. Preserve unr
 ## Pi
 
 1. Inspect `pi list` and `pi --list-models`. Use real provider/model IDs from the catalog, excluding `router/auto` itself. If the extension is missing, run `pi install npm:@231self/pi-model-router`.
-2. Configure `pi-router.json` under `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`). For a new file, use the following shape, substituting the user's actual IDs. For an existing file, respect its pool format; don't add a competing top-level model list. Only enable the judge if a loopback judge is configured.
+2. Configure `pi-router.json` under `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`). For a new file, use the following shape, substituting the user's actual IDs. For an existing file, respect its pool format; don't add a competing top-level model list. For the local judge, expect an OpenAI-compatible server at `http://127.0.0.1:1234/v1` with `judge.model` set to `"auto"`. The router discovers the served model via `GET /v1/models` and classifies via `POST /v1/chat/completions`. Do not register a Pi provider in `models.json` or add the judge to the routing pool just to use it as a classifier. To check discovery without sending a prompt, run `curl -fsS --max-time 5 http://127.0.0.1:1234/v1/models` and check for a nonempty `data` list. If unavailable, ask whether to start the server, use another loopback endpoint, or disable the judge.
 
    ```json
-   { "pool": { "source": "list", "models": ["provider/model-a", "provider/model-b"] }, "default": "provider/model-a", "backup": "provider/model-b", "policy": "cost", "judge": { "enabled": false } }
+   { "pool": { "source": "list", "models": ["provider/model-a", "provider/model-b"] }, "default": "provider/model-a", "backup": "provider/model-b", "policy": "cost", "judge": { "enabled": true, "baseURL": "http://127.0.0.1:1234/v1", "model": "auto" } }
    ```
 
 3. Confirm `pi --list-models` shows provider `router` and model `auto`. Start `pi --model router/auto`, or reload Pi and select `router/auto` with `/model`. Check `/router status` and `/router pool`; resolve missing-model warnings before declaring success.
