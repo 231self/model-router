@@ -18,7 +18,9 @@ Before changing configuration, show the proposed pool and settings. Preserve unr
    { "pool": { "source": "list", "models": ["provider/model-a", "provider/model-b"] }, "default": "provider/model-a", "backup": "provider/model-b", "policy": "cost", "judge": { "enabled": true, "baseURL": "http://127.0.0.1:1234/v1", "model": "auto" } }
    ```
 
-3. Confirm `pi --list-models` shows provider `router` and model `auto`. Start `pi --model router/auto`, or reload Pi and select `router/auto` with `/model`. Check `/router status` and `/router pool`; resolve missing-model warnings before declaring success.
+3. Run `pi --list-models router` from the same project and agent directory. Look for provider `router`, model `auto`. If absent, check `pi list` and extension load errors before changing model scope.
+4. Run `/reload` in the session and open `/model`. If the picker says **scoped**, press Tab to switch to **all**, search for `router/auto`, and select it. Reload does not add models to the user's `enabledModels` list. If the user wants it in the scoped picker too, use `/scoped-models` to enable it alongside their existing models. This changes Pi's selector, not the router's answering pool.
+5. If the fresh CLI lists it but the reloaded picker still doesn't show it under **all**, offer to start `pi --model router/auto` in the same project. Don't close the current session. Check `/router status` and `/router pool`; resolve missing-model warnings before declaring success.
 
 ## OpenCode V2
 

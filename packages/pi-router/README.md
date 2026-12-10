@@ -121,7 +121,9 @@ the session starts.
 
 ## Use it
 
-Select the model in Pi with `/model`, or pass it on the command line:
+After `/reload`, open `/model`. If the picker shows **scoped**, press Tab for **all**, search for `router/auto`, and select it. To keep it in the scoped list, enable it with `/scoped-models`. Leave it out of the router's answering pool. To check registration separately, `pi --list-models router` should list provider `router`, model `auto`.
+
+You can also select it from the command line:
 
 ```sh
 pi --model router/auto
