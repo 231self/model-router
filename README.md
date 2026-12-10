@@ -17,21 +17,46 @@ opencode plugin add @231self/opencode-router
 opencode plugin add @231self/opencode-compaction
 ```
 
+## Guided setup (Pi or OpenCode)
+
+**Copy this prompt into Pi or OpenCode.** It installs the [setup skill](.agents/skills/model-router-setup/SKILL.md) and configures the router for the host you're using.
+
+```text
+Set up model routing for the host I'm using (Pi or OpenCode V2). If you
+can't tell which host I mean, ask me. Configure only that host.
+
+1. Install the model-router-setup skill. Use .agents/skills/model-router-setup/SKILL.md
+   from the 231self/model-router checkout, or fetch that file from the main branch
+   of https://github.com/231self/model-router. Copy it to
+   ~/.agents/skills/model-router-setup/SKILL.md and read it now.
+2. Check whether the router is already installed, including from a local checkout.
+   If missing, use `pi install npm:@231self/pi-model-router` for Pi or
+   `opencode plugin add @231self/opencode-router` for OpenCode. Don't install both.
+3. List my available provider/model IDs. Ask which models to allow, which policy
+   I prefer, and whether I have a local judge. Show the proposed settings before
+   applying them. Preserve my other settings and don't ask me to paste API keys.
+4. Tell me when to run /reload in Pi or relaunch the OpenCode TUI. Don't close
+   my session for me. In Pi, help me select router/auto; verify the approved pool
+   with /router pool and /router status. In OpenCode, verify it in the /router menu.
+5. After my next normal turn, show me how to use /router explain to check which
+   model answered. Don't send a paid test request just to verify setup.
+```
+
+**Prefer to install the skill yourself?** From the repository root, run:
+
+```sh
+mkdir -p ~/.agents/skills/model-router-setup
+cp .agents/skills/model-router-setup/SKILL.md ~/.agents/skills/model-router-setup/
+```
+
+Start a fresh session and ask “Use model-router-setup to configure my router.” In Pi you can also invoke `/skill:model-router-setup`.
+
 ## Pi (prototype)
 
 [`packages/pi-router`](packages/pi-router) brings the same routing core to
 [Pi](https://pi.dev) as the model `router/auto`, with the local judge, a
 `/router` command set (pool editing with completion, pricing, quality,
-timing), and the local dashboard. It publishes as
-`@231self/pi-model-router` through the release pipeline; until the first
-release it runs from a checkout of this repository:
-
-```sh
-cd /path/to/model-router       # a checkout containing packages/pi-router
-bun install
-```
-
-After the first release the npm form works too:
+timing), and the local dashboard. Install the published package:
 
 ```sh
 pi install npm:@231self/pi-model-router@0.1.0
@@ -41,7 +66,7 @@ Create `~/.pi/agent/pi-router.json` listing the models to route between, then
 start Pi with the extension:
 
 ```sh
-pi -e "$PWD/packages/pi-router/src/index.js" --model router/auto
+pi --model router/auto
 ```
 
 The file hot-reloads — edit it and the next turn picks it up. Inside Pi,
