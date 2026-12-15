@@ -1,4 +1,4 @@
-export const VERSION = "0.7.4"
+export const VERSION = "0.8.0"
 
 // The core ABI travels with the engine package; re-exported so the TUI,
 // CLI, and debug view can keep reading it from the version module.

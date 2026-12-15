@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.5 — 2026-12-15
+
+### Changed
+
+- Dependency range for `@231self/opencode-shared` moves to `^0.5.0`. No
+  behaviour change.
+
 ## 0.3.4 — 2026-12-02
 
 ### Fixed

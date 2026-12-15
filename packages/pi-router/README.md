@@ -16,7 +16,7 @@ You need Pi (tested with 1.5.2 and 1.8.0) and [Bun](https://bun.sh).
 **From npm** — after the release that first publishes it:
 
 ```sh
-pi install npm:@231self/pi-model-router@0.1.0
+pi install npm:@231self/pi-model-router@0.2.0
 ```
 
 or list it in the `extensions` array of `~/.pi/agent/settings.json` (or
@@ -24,7 +24,7 @@ or list it in the `extensions` array of `~/.pi/agent/settings.json` (or
 
 ```json
 {
-  "extensions": ["npm:@231self/pi-model-router@0.1.0"]
+  "extensions": ["npm:@231self/pi-model-router@0.2.0"]
 }
 ```
 

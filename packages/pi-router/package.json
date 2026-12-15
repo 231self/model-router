@@ -1,6 +1,6 @@
 {
   "name": "@231self/pi-model-router",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Pi virtual model router/auto: per-request model routing through the shared routing engine and local judge",
   "exports": {
@@ -8,8 +8,8 @@
     "./adapter": "./src/adapter.js"
   },
   "dependencies": {
-    "@231self/opencode-shared": "^0.4.4",
-    "@231self/routing-core": "^0.1.0"
+    "@231self/opencode-shared": "^0.5.0",
+    "@231self/routing-core": "^0.2.0"
   },
   "license": "Apache-2.0",
   "author": "231self",

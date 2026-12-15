@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 — 2026-12-15
+
+### Added
+
+- Routing-economics configuration sections: `economics` (`cacheProjection`,
+  `quotaPressure`, `calibration`), `loopEscalation.mode`, and
+  `planningDelegate.mode`. Every mode defaults to `off` and accepts `off`,
+  `observe`, or `active`; `policyModeError` validates them before use or
+  write.
+- `readConfig` keeps the last good configuration per file and returns it with
+  the error when the file is unparseable or fails validation, so a bad edit
+  cannot silently drop routing to defaults. A seeded config is validated
+  before it is written.
+
 ## 0.4.4 — 2026-12-02
 
 ### Added

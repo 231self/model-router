@@ -7,41 +7,41 @@
     },
     "packages/compaction": {
       "name": "@231self/opencode-compaction",
-      "version": "0.3.4",
+      "version": "0.3.5",
       "dependencies": {
-        "@231self/opencode-shared": "^0.4.4",
+        "@231self/opencode-shared": "^0.5.0",
       },
     },
     "packages/pi-router": {
       "name": "@231self/pi-model-router",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
-        "@231self/opencode-shared": "^0.4.4",
-        "@231self/routing-core": "^0.1.0",
+        "@231self/opencode-shared": "^0.5.0",
+        "@231self/routing-core": "^0.2.0",
       },
     },
     "packages/router": {
       "name": "@231self/opencode-router",
-      "version": "0.7.4",
+      "version": "0.8.0",
       "bin": {
         "opencode-model-router": "bin/omlx-router.mjs",
         "omlx-router": "bin/omlx-router.mjs",
       },
       "dependencies": {
-        "@231self/opencode-shared": "^0.4.4",
-        "@231self/routing-core": "^0.1.0",
+        "@231self/opencode-shared": "^0.5.0",
+        "@231self/routing-core": "^0.2.0",
       },
     },
     "packages/routing-core": {
       "name": "@231self/routing-core",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
-        "@231self/opencode-shared": "^0.4.4",
+        "@231self/opencode-shared": "^0.5.0",
       },
     },
     "packages/shared": {
       "name": "@231self/opencode-shared",
-      "version": "0.4.4",
+      "version": "0.5.0",
     },
   },
   "packages": {

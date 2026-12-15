@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.8.0 — 2026-12-15
+
+### Added
+
+- Opt-in shared routing economics behind `economics.cacheProjection`,
+  `economics.quotaPressure`, `economics.calibration`, `loopEscalation.mode`,
+  and `planningDelegate.mode` — all `off` by default; see
+  `docs/configuration.md` and `docs/protocol.md`.
+- Quota pressure: structured 402/429 exhaustion detection, suppression of
+  exhausted scopes in candidate selection, same-provider redirect, and a
+  configured cross-provider backup applied through `resolveModel`.
+- Loop recovery: `toolBefore`/`toolAfter` tracking feeds repeated-failure
+  escalation for tracked runs; the previous escalation path stays the
+  baseline when the mode is `off`.
+- Cache accounting in telemetry: per-prompt admission tracking, physical
+  request correlation (`noteRequest`, `retryAdmission`, `toolStarted`), and
+  normalised cache usage on physical steps.
+- `/router explain` and the dashboard describe the cache projection, the
+  binding quota window, and the planning recommendation.
+
+### Fixed
+
+- Failure decisions persist only a provider error code
+  (`provider-error-<status>`, `prefill-memory-guard`) instead of the
+  provider's message, which can echo prompts or request headers.
+
+### Changed
+
+- Depends on `@231self/opencode-shared` 0.5.0 and `@231self/routing-core`
+  0.2.0.
+
 ## 0.7.4 — 2026-12-09
 
 ### Changed
