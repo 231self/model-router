@@ -90,7 +90,7 @@ stage_id_for() {
     const find = (o) => {
       if (Array.isArray(o)) { for (const v of o) { const r = find(v); if (r) return r } return null }
       if (o && typeof o === "object") {
-        if (o.name === name && String(o.version) === version) {
+        if ((o.name === name || o.packageName === name) && String(o.version) === version) {
           for (const k of ["id", "stageId", "stage_id", "uuid"]) if (o[k]) return o[k]
           return Object.values(o).find((v) => typeof v === "string" && /^[0-9a-f-]{36}$/.test(v)) ?? null
         }
@@ -145,6 +145,13 @@ stage_all() {
     fi
     local out
     if ! out=$( (cd "$dir" && npm stage publish --access public) 2>&1 ); then
+      # E409 "Cannot stage previously published version" means the version is
+      # already in npm's stage area (or was approved by a concurrent run).
+      if echo "$out" | grep -q "Cannot stage previously published version" &&
+         { is_published "$name" "$version" || [ -n "$(stage_id_for "$name" "$version")" ]; }; then
+        echo "== $name@$version already staged/published — skipping"
+        continue
+      fi
       echo "$out" >&2
       exit 1
     fi
