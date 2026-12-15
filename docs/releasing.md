@@ -119,6 +119,28 @@ npm view @231self/opencode-compaction version
 npm view @231self/opencode-router version
 ```
 
+### Local script (replaces the manual steps)
+
+`scripts/publish-release.sh` runs the same sequence from a logged-in machine
+(`npm login`, npm >= 11.15 — the workflow pins 12.2.3): stage every version
+that is not on npm yet in dependency order, approve the staged ids through
+`scripts/approve-staged.sh` (2FA prompts stay interactive), wait until each
+version resolves with `npm view`, then `npm deprecate` the previous published
+version of each changed package (`superseded by <version>`, override with
+`--message`). Use it when CI staging fails (for example trusted-publisher
+`ENEEDAUTH`) or to re-run approvals without touching the GitHub Release.
+Already-published or already-staged versions are skipped, so re-running after
+a partial failure is safe.
+
+```sh
+scripts/publish-release.sh --dry-run          # print the npm commands first
+scripts/publish-release.sh all                # stage -> approve -> verify -> deprecate
+scripts/publish-release.sh stage              # or one step at a time
+scripts/publish-release.sh approve
+scripts/publish-release.sh verify
+scripts/publish-release.sh deprecate
+```
+
 Fallback if trusted publishing is unavailable: add an `NPM_TOKEN` secret (an
 automation token) and set `NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}` on the
 staging step. This reintroduces a long-lived credential; prefer OIDC.
@@ -210,6 +232,13 @@ cd model-router
 bun install
 bun run build:wasm
 ```
+
+`bun install` runs `scripts/dereference-workspace-links.mjs` (root
+`postinstall`), which replaces the workspace symlinks under
+`packages/*/node_modules/@231self` with real copies. opencode 2.5.1 hangs at
+100% CPU loading a local `file://` plugin whose bare imports resolve through
+those symlinks; re-run the script after editing `packages/shared` or
+`packages/routing-core` so the copies pick up the change.
 
 OpenCode config:
 
