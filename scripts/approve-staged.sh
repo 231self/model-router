@@ -6,31 +6,40 @@
 # Pass the ids in dependency order: shared first, then its dependents.
 # The approval itself is interactive (npm's browser auth + 2FA) — that is
 # the human gate, and it stays human.
+#
+# npm stage approve prompts for the one-time password only when stdout is a
+# TTY (otherwise it falls back to a browser URL flow and exits with EOTP), so
+# npm's stdio is never piped or redirected here.
 set -euo pipefail
 
 [ $# -gt 0 ] || { echo "usage: $0 <stage-id> [<stage-id> ...]" >&2; exit 1; }
 
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
+# Is the stage id still listed as staged (i.e. not yet published/revoked)?
+still_staged() {
+  (npm stage list --json 2>/dev/null || true) | grep -q "$1"
+}
 
 for id in "$@"; do
   attempt=0
   while :; do
-    # tee keeps npm's auth prompt visible while we inspect the result.
-    if npm stage approve "$id" 2>&1 | tee "$tmp"; then
+    # No pipe/redirect on npm: keeping stdout a TTY is what makes npm ask
+    # for an OTP in the terminal instead of sending a browser link.
+    if npm stage approve "$id"; then
       break
     fi
-    if grep -q "E409" "$tmp"; then
+    if still_staged "$id"; then
       attempt=$((attempt + 1))
       if [ "$attempt" -ge 10 ]; then
         echo "giving up on $id after $attempt attempts" >&2
         exit 1
       fi
-      echo "automated review still running for $id — retrying in 60s" >&2
+      echo "stage $id is still pending (npm's automated review may be running) — retrying in 60s" >&2
       sleep 60
     else
-      # Any other failure (auth, revoked stage, network) stops the run:
-      # later packages depend on this one landing.
+      # The stage is gone: either it published (check the npm view output) or
+      # it was revoked. Any other failure stops the run — later packages
+      # depend on this one landing.
+      echo "approve failed and stage $id is no longer listed — stopping" >&2
       exit 1
     fi
   done
